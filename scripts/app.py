@@ -412,8 +412,9 @@ def _remember_port(port):
 def _forget_port(port):
     try:
         with open(_instance_file(), encoding="utf-8") as fh:
-            if fh.read().strip() == str(port):
-                os.remove(_instance_file())
+            current = fh.read().strip()
+        if current == str(port):  # close first: Windows cannot delete an open file
+            os.remove(_instance_file())
     except OSError:
         pass
 
