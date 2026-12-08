@@ -139,6 +139,7 @@ button{font:inherit;font-weight:600;border:0;border-radius:9px;padding:12px 18px
 .go[disabled]{opacity:.6;cursor:wait}
 .ghost{background:transparent;color:var(--muted);border:1px solid var(--line);padding:8px 14px;font-weight:500}
 .foot{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:18px;color:var(--muted);font-size:13px;flex-wrap:wrap}
+a{color:var(--accent)}
 .err{border:1px solid var(--err);color:var(--err);border-radius:10px;padding:10px 14px;margin-bottom:16px}
 .note{color:var(--warn);font-size:13px}
 .bar{position:sticky;top:0;z-index:5;display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 16px;font:14px system-ui,sans-serif}

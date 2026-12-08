@@ -1,10 +1,22 @@
 # Hisse Özeti: BIST + ABD
 
+[![tests](https://github.com/platongoktug/stock-snapshot-skill/actions/workflows/tests.yml/badge.svg)](https://github.com/platongoktug/stock-snapshot-skill/actions/workflows/tests.yml)
+![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)
+![Dependencies: none](https://img.shields.io/badge/dependencies-none-2ea44f)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 Hisse kodunu yaz; Borsa İstanbul veya ABD hissesi için kaynaklı, kural tabanlı bir özet al.
 Tarayıcıda tıklayarak, komut satırından ya da bir yapay zekâ ajanının skill'i olarak
 (SKILL.md: Claude Code, Codex, Cursor vb.) kullanılabilir.
 
 [English](README.md)
+
+<p align="center">
+  <img src="assets/screenshots/report-tr.png" alt="THYAO raporu: temel analiz puanı kutusu, grafikler ve veri tabloları" width="860">
+</p>
+<p align="center">
+  <img src="assets/screenshots/app-tr.png" alt="Uygulama penceresi: hisse, endeks taraması ve izleme listesi sekmeleri" width="560">
+</p>
 
 > Eğitim amaçlı bir karar destek aracıdır. Yatırım tavsiyesi, al-sat sinyali veya hedef fiyat
 > vermez. Kaynakların bir kısmı resmî olmayan açık uç noktalardır ve haber verilmeden değişebilir.

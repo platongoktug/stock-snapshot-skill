@@ -116,6 +116,7 @@ class TestApp(unittest.TestCase):
         st, page = self.req("GET", "/")
         self.assertIn("/ping", page)          # heartbeat keeps the window-mode app alive
         self.assertIn('rel="icon"', page)
+        self.assertIn("a{color:var(--accent)}", page)  # language link readable in dark mode
 
     def test_single_instance_file(self):
         self.assertIsNone(app.running_instance())          # no file yet
