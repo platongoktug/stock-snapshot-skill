@@ -395,15 +395,42 @@ def log(msg):
         pass
 
 
+def _instance_file():
+    return os.path.join(os.path.dirname(history.default_dir()), "app.port")
+
+
+def _remember_port(port):
+    try:
+        os.makedirs(os.path.dirname(_instance_file()), exist_ok=True)
+        with open(_instance_file(), "w", encoding="utf-8") as fh:
+            fh.write(str(port))
+    except OSError:
+        pass
+
+
+def _forget_port(port):
+    try:
+        with open(_instance_file(), encoding="utf-8") as fh:
+            if fh.read().strip() == str(port):
+                os.remove(_instance_file())
+    except OSError:
+        pass
+
+
 def running_instance():
-    """URL of an app already running on this computer, if any."""
-    for port in PORTS:
-        try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=0.4) as r:
-                if r.read().decode("utf-8", "replace").strip() == APP_ID:
-                    return f"http://127.0.0.1:{port}/"
-        except OSError:
-            continue
+    """URL of an app already running on this computer, if any. Only the port the running
+    app wrote down is probed (probing a closed port on Windows takes about a second)."""
+    try:
+        with open(_instance_file(), encoding="utf-8") as fh:
+            port = int(fh.read().strip())
+    except (OSError, ValueError):
+        return None
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=1.5) as r:
+            if r.read().decode("utf-8", "replace").strip() == APP_ID:
+                return f"http://127.0.0.1:{port}/"
+    except OSError:
+        pass
     return None
 
 
@@ -470,6 +497,7 @@ def serve(port=0, open_browser=True, window=False):
     if srv is None:
         raise SystemExit("could not open a local port")
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
+    _remember_port(srv.server_address[1])
     log(f"Stock Snapshot {__version__} is running at {url}")
     log("Close this window (or press Ctrl+C) to stop it.  /  Durdurmak için bu pencereyi kapat.")
     if window:
@@ -483,6 +511,7 @@ def serve(port=0, open_browser=True, window=False):
         pass
     finally:
         srv.server_close()
+        _forget_port(srv.server_address[1])
     return url
 
 

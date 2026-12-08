@@ -117,6 +117,16 @@ class TestApp(unittest.TestCase):
         self.assertIn("/ping", page)          # heartbeat keeps the window-mode app alive
         self.assertIn('rel="icon"', page)
 
+    def test_single_instance_file(self):
+        self.assertIsNone(app.running_instance())          # no file yet
+        app._remember_port(self.port)
+        self.assertEqual(app.running_instance(), f"http://127.0.0.1:{self.port}/")
+        app._forget_port(self.port)
+        self.assertIsNone(app.running_instance())
+        app._remember_port(1)                               # stale file: nothing listens there
+        self.assertIsNone(app.running_instance())
+        app._forget_port(1)
+
     def test_idle_tracking(self):
         a = app.Activity()
         self.assertEqual(a.idle_for(), 0)     # never pinged: no auto stop yet
