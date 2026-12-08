@@ -33,7 +33,8 @@ def member_oid(sym):
 
 
 # Market-wide notices KAP lists on every company page; they say nothing about the company.
-NOISE = ("islem yasagi nedeniyle pay duyurusu", "viop islem iptali")
+NOISE = ("islem yasagi nedeniyle pay duyurusu", "viop islem iptali",
+         "kamuyu aydinlatma platformu duyurusu")
 
 
 def _is_noise(title):
