@@ -1,10 +1,22 @@
 # Stock Snapshot: BIST + US
 
+[![tests](https://github.com/platongoktug/stock-snapshot-skill/actions/workflows/tests.yml/badge.svg)](https://github.com/platongoktug/stock-snapshot-skill/actions/workflows/tests.yml)
+![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)
+![Dependencies: none](https://img.shields.io/badge/dependencies-none-2ea44f)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 Type a ticker, get a sourced, rule-based snapshot of a Borsa Istanbul or US stock: as a
 point-and-click page in your browser, from the command line, or as an agent skill
 (SKILL.md standard: Claude Code, Codex, Cursor and others).
 
 [Türkçe](README.tr.md)
+
+<p align="center">
+  <img src="assets/screenshots/report-en.png" alt="Report for THYAO: fundamentals score box, charts and data tables" width="860">
+</p>
+<p align="center">
+  <img src="assets/screenshots/app-en.png" alt="The app window: stocks, index screen and watchlist tabs" width="560">
+</p>
 
 > Educational decision-support tool. It does not give investment advice, buy/sell signals or
 > price targets. Several sources are unofficial public endpoints that can change without notice.
