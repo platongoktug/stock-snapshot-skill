@@ -1,0 +1,359 @@
+"""Offline tests: every network call is answered by a fake router with recorded-style
+responses, so the parsers, ratios, scoring and renderers are checked without internet.
+
+Run:  python3 -m unittest discover -s tests -v
+"""
+import json
+import os
+import sys
+import unittest
+from datetime import date, datetime, timedelta, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
+
+from snaplib import analysis, core, http, render, scoring  # noqa: E402
+from snaplib.sources import isyatirim, macro, sec, yahoo  # noqa: E402
+from snaplib.util import norm_label  # noqa: E402
+
+http.set_cache(False)
+
+
+# ---------------------------------------------------------------- fixtures
+def tv_row(name, sector="Transportation", close=300.0, pe=3.5, pb=0.6, ev=4.0, roe=18.0, nm=12.0):
+    return [name, "Test Co", sector, close, 4.1e11, pe, pb, ev, roe, nm, 55.2, 290.0, 310.0]
+
+
+def yahoo_chart(n=252, start=100.0, end=130.0, currency="TRY"):
+    t0 = int(datetime(2025, 12, 1, tzinfo=timezone.utc).timestamp())
+    ts = [t0 + i * 86400 for i in range(n)]
+    closes = [start + (end - start) * i / (n - 1) + (5 if i == n // 2 else 0) for i in range(n)]
+    closes[n // 3] = start * 0.8  # a dip to create a drawdown
+    return {"chart": {"result": [{"meta": {"currency": currency}, "timestamp": ts,
+                                  "indicators": {"quote": [{"close": closes}],
+                                                 "adjclose": [{"adjclose": closes}]}}], "error": None}}
+
+
+def malitablo():
+    rows = [
+        ("1A", "Dönen Varlıklar", [500, 400]), ("1AA", "Nakit ve Nakit Benzerleri", [120, 90]),
+        ("1BL", "TOPLAM VARLIKLAR", [2000, 1600]),
+        ("2A", "Kısa Vadeli Yükümlülükler", [300, 280]), ("2AA", "Finansal Borçlar", [100, 80]),
+        ("2BA", " Finansal Borçlar", [200, 220]), ("2N", "Özkaynaklar", [1000, 800]),
+        ("2O", "Ana Ortaklığa Ait Özkaynaklar", [950, 760]), ("2ODF", "TOPLAM KAYNAKLAR", [2000, 1600]),
+        ("3C", "Satış Gelirleri", [1500, 1000]), ("3L", "DÖNEM KARI (ZARARI)", [210, 150]),
+        ("3Z", "Ana Ortaklık Payları", [200, 140]),
+        ("4C", "İşletme Faaliyetlerinden Kaynaklanan Net Nakit", [260, 180]),
+        ("4CAI", "Sabit Sermaye Yatırımları", [-110, -90]),
+    ]
+    return {"ok": True, "value": [
+        {"itemCode": c, "itemDescTr": d, "itemDescEng": "", "value1": str(v[0]), "value2": str(v[1]),
+         "value3": None, "value4": ""} for c, d, v in rows]}
+
+
+def sermaye():
+    recent = int(datetime.combine(date.today() - timedelta(days=60), datetime.min.time()).timestamp() * 1000)
+    old = int(datetime(2020, 5, 1).timestamp() * 1000)
+    items = [{"SHT_KODU": "04", "SHHE_TARIH": recent, "SHHE_NAKIT_TM_ORAN": 300, "SHHE_NAKIT_TM_TUTAR": 3e9},
+             {"SHT_KODU": "04", "SHHE_TARIH": old, "SHHE_NAKIT_TM_ORAN": 100, "SHHE_NAKIT_TM_TUTAR": 1e9},
+             {"SHT_KODU": "03", "SHHE_TARIH": recent, "SHHE_NAKIT_TM_ORAN": 0}]
+    return {"d": json.dumps(items)}
+
+
+KAP_COMPANIES = ('x\\"mkkMemberOid\\":\\"OID123\\",\\"kapMemberTitle\\":\\"TEST HAVA\\",'
+                 '\\"relatedMemberTitle\\":\\"\\",\\"stockCode\\":\\"THYAO, THY\\",y')
+KAP_DISCLOSURES = ('publishDate\\":\\"05.12.2026 18:01:02\\",\\"disclosureIndex\\":1600001,\\"a\\":1,'
+                   '\\"title\\":\\"Finansal Rapor \\u00d6zeti\\"}'
+                   'publishDate\\":\\"01.12.2026 09:00:00\\",\\"disclosureIndex\\":1600000,\\"title\\":\\"Özel Durum Açıklaması\\"')
+KAP_CALENDAR = [{"startDate": "2027-02-01", "endDate": "2027-03-11", "subject": "Finansal Rapor",
+                 "ruleTypeTerm": "Yıllık", "year": "2026"}]
+
+
+def fact(end, val, form="10-K", fp="FY", start=None, filed="2026-11-01"):
+    e = {"end": end, "val": val, "form": form, "fp": fp, "filed": filed}
+    if start:
+        e["start"] = start
+    return e
+
+
+def companyfacts():
+    def dur(vals):
+        out = []
+        for y, v in vals.items():
+            out.append(fact(f"{y}-09-27", v, start=f"{y - 1}-09-29", filed=f"{y}-11-01"))
+            out.append(fact(f"{y}-06-28", v / 4, form="10-Q", fp="Q3", start=f"{y}-03-30"))  # noise
+        return out
+
+    def inst(vals):
+        return [fact(f"{y}-09-27", v, filed=f"{y}-11-01") for y, v in vals.items()]
+
+    g = {
+        "RevenueFromContractWithCustomerExcludingAssessedTax": {"units": {"USD": dur({2026: 420e9, 2025: 400e9, 2024: 380e9})}},
+        "NetIncomeLoss": {"units": {"USD": dur({2026: 110e9, 2025: 100e9, 2024: 95e9})}},
+        "Assets": {"units": {"USD": inst({2026: 360e9, 2025: 350e9, 2024: 340e9})}},
+        "Liabilities": {"units": {"USD": inst({2026: 290e9, 2025: 300e9, 2024: 280e9})}},
+        "StockholdersEquity": {"units": {"USD": inst({2026: 70e9, 2025: 50e9, 2024: 60e9})}},
+        "CashAndCashEquivalentsAtCarryingValue": {"units": {"USD": inst({2026: 30e9, 2025: 28e9})}},
+        "AssetsCurrent": {"units": {"USD": inst({2026: 150e9, 2025: 140e9})}},
+        "LiabilitiesCurrent": {"units": {"USD": inst({2026: 160e9, 2025: 150e9})}},
+        "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": dur({2026: 120e9, 2025: 110e9})}},
+        "PaymentsToAcquirePropertyPlantAndEquipment": {"units": {"USD": dur({2026: 12e9, 2025: 10e9})}},
+        "LongTermDebtNoncurrent": {"units": {"USD": inst({2026: 80e9, 2025: 85e9})}},
+        "LongTermDebtCurrent": {"units": {"USD": inst({2026: 10e9, 2025: 9e9})}},
+        "CommonStockDividendsPerShareDeclared": {"units": {"USD/shares": dur({2026: 1.04, 2025: 1.0})}},
+    }
+    return {"cik": 320193, "entityName": "Test Inc", "facts": {"us-gaap": g}}
+
+
+SUBMISSIONS = {"filings": {"recent": {
+    "form": ["8-K", "4", "10-K", "10-Q"], "accessionNumber": ["0001-26-1", "0001-26-2", "0001-26-3", "0001-26-4"],
+    "filingDate": ["2026-11-20", "2026-11-15", "2026-11-01", "2026-08-01"],
+    "primaryDocument": ["a.htm", "b.xml", "c.htm", "d.htm"],
+    "primaryDocDescription": ["8-K", "", "10-K annual report", ""]}}}
+
+
+def evds_cpi():
+    items, v = [], 100.0
+    for y in range(2020, 2027):
+        for m in range(1, 13):
+            if y == 2026 and m > 11:
+                break
+            items.append({"Tarih": f"{y}-{m}", "TP_FG_J0": f"{v:.2f}"})
+            v *= 1.03
+    return {"items": items}
+
+
+class Router:
+    """Fake network: maps URL fragments to responses and records calls."""
+
+    def __init__(self, fail=()):
+        self.calls, self.fail = [], set(fail)
+
+    def __call__(self, url, method="GET", params=None, data=None, json_body=None, headers=None,
+                 ttl=0, raw_path=False):
+        if params:
+            import urllib.parse
+            url = url + ("&".join(f"{k}={v}" for k, v in params) if raw_path
+                         else ("&" if "?" in url else "?") + urllib.parse.urlencode(params))
+        self.calls.append(url)
+        for frag in self.fail:
+            if frag in url:
+                raise http.FetchError(f"{frag}: simulated outage")
+        body = json_body or {}
+        if "scanner.tradingview.com" in url:
+            if body.get("filter") and body["filter"][0]["left"] == "name":
+                sym = body["filter"][0]["right"]
+                return json.dumps({"data": [
+                    {"s": f"OTC:{sym}", "d": tv_row(sym, "Technology", 1, 1, 1, 1)},
+                    {"s": f"NASDAQ:{sym}", "d": tv_row(sym, "Technology", 200, 28, 40, 22, 150, 25)}]})
+            if body.get("filter"):
+                return json.dumps({"data": [{"d": ["X", 5 + i, 0.8 + i * 0.1, 10 + i, 5]} for i in range(8)]})
+            t = body["symbols"]["tickers"][0].split(":")[1]
+            if t == "NOPE":
+                return json.dumps({"data": []})
+            return json.dumps({"data": [{"d": tv_row(t)}]})
+        if "finance.yahoo.com" in url:
+            if "NOPE" in url:
+                raise http.FetchError("query1.finance.yahoo.com: HTTP 404")
+            return json.dumps(yahoo_chart())
+        if "MaliTablo" in url:
+            return json.dumps(malitablo())
+        if "GetSermayeArttirimlari" in url:
+            return json.dumps(sermaye())
+        if "bist-sirketler" in url:
+            return KAP_COMPANIES
+        if "bildirim-sorgu-sonuc" in url:
+            return KAP_DISCLOSURES
+        if "expected-disclosure-inquiry" in url:
+            return json.dumps(KAP_CALENDAR)
+        if "company_tickers.json" in url:
+            return json.dumps({"0": {"cik_str": 320193, "ticker": "AAPL", "title": "Test Inc"}})
+        if "companyfacts" in url:
+            return json.dumps(companyfacts())
+        if "submissions" in url:
+            return json.dumps(SUBMISSIONS)
+        if "evds3.tcmb.gov.tr" in url:
+            assert headers and headers.get("key") == "K", "EVDS key must go in the header"
+            if "TP.FG.J0" in url:
+                return json.dumps(evds_cpi())
+            return json.dumps({"items": [{"Tarih": "05-12-2026", "TP_DK_USD_A_YTL": "42.1"}]})
+        if "stlouisfed" in url:
+            return json.dumps({"observations": [{"date": "2026-11-01", "value": "3.9"}]})
+        raise AssertionError("unexpected URL " + url)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.router = Router()
+        self._orig = http.request
+        http.request = self.router
+        for k in ("EVDS_API_KEY", "FRED_API_KEY"):
+            os.environ.pop(k, None)
+
+    def tearDown(self):
+        http.request = self._orig
+
+
+# ---------------------------------------------------------------- unit tests
+class TestHelpers(unittest.TestCase):
+    def test_norm_label(self):
+        self.assertEqual(norm_label(" Finansal Borçlar"), "finansal borclar")
+        self.assertEqual(norm_label("XVI. ÖZKAYNAKLAR"), "ozkaynaklar")
+        self.assertEqual(norm_label("DÖNEM KARI (ZARARI)"), "donem kari")
+        self.assertEqual(norm_label("İşletme Faaliyetlerinden Kaynaklanan Net Nakit"),
+                         "isletme faaliyetlerinden kaynaklanan net nakit")
+
+    def test_parse_ticker(self):
+        self.assertEqual(core.parse_ticker("thyao.is", "us"), ("bist", None, "THYAO"))
+        self.assertEqual(core.parse_ticker("NYSE:KO", "bist"), ("us", "NYSE", "KO"))
+        self.assertEqual(core.parse_ticker("AAPL", "us"), ("us", None, "AAPL"))
+        with self.assertRaises(ValueError):
+            core.parse_ticker("LSE:VOD", "us")
+
+    def test_isyatirim_extract(self):
+        vals, labels = isyatirim.extract(malitablo()["value"], 4)
+        self.assertEqual(vals["financial_debt"][:2], [300, 300])  # short + long rows summed
+        self.assertEqual(vals["net_income"][:2], [200, 140])       # parent share preferred
+        self.assertEqual(vals["total_equity"][:2], [1000, 800])    # not 'Ana Ortaklığa Ait'
+        self.assertEqual(vals["total_liabilities"][:2], [1000, 800])
+        self.assertEqual(vals["capex"][:2], [110, 90])            # stored as positive spend
+        self.assertIn("Finansal Borçlar", labels["financial_debt"])
+
+    def test_isyatirim_periods(self):
+        self.assertEqual(isyatirim._periods(datetime(2026, 12, 8)), [2025, 2024, 2023, 2022])
+        self.assertEqual(isyatirim._periods(datetime(2026, 2, 1)), [2024, 2023, 2022, 2021])
+
+    def test_sec_annual_only(self):
+        ends, items, labels = sec.extract(companyfacts())
+        self.assertEqual(ends[0], "2026-09-27")
+        self.assertEqual(items["revenue"][:3], [420e9, 400e9, 380e9])  # 10-Q noise ignored
+        self.assertEqual(items["financial_debt"][0], 90e9)
+        self.assertIn("approximate", labels["financial_debt"])
+
+    def test_yahoo_summary(self):
+        res = yahoo_chart()["chart"]["result"][0]
+        pts = list(zip(res["timestamp"], res["indicators"]["adjclose"][0]["adjclose"]))
+        s = yahoo.summarize(pts, {"currency": "TRY"}, "X.IS", adjusted=True)
+        self.assertAlmostEqual(s["return_pct"], 30.0, places=1)
+        self.assertLess(s["max_drawdown_pct"], -15)
+        self.assertGreater(s["volatility_annualized_pct"], 0)
+
+    def test_inflation_and_real_growth(self):
+        infl = macro.annual_avg_inflation(evds_cpi()["items"])
+        expected = (1.03 ** 12 - 1) * 100
+        self.assertAlmostEqual(infl["2025"], expected, delta=0.05)
+        fin = {"periods": ["2025", "2024"], "currency": "TRY",
+               "items": {"revenue": [1500, 1000]}}
+        d = analysis.derive(fin, cpi_by_year={"2025": 50.0})
+        self.assertEqual(d["revenue_growth_yoy_pct"], 50.0)
+        self.assertEqual(d["real_revenue_growth_pct"], 0.0)
+
+    def test_growth_not_computed_from_negative_base(self):
+        d = analysis.derive({"periods": ["2025", "2024"], "items": {"net_income": [10, -5]}})
+        self.assertNotIn("net_income_growth_yoy_pct", d)
+
+    def test_score_is_explainable(self):
+        q = {"roe_pct": 18, "net_margin_pct": 12, "pe": 3.5, "pb": 0.6, "ev_ebitda": 4}
+        sec_ = {"peer_count": 8, "median_pe": 8.5, "median_pb": 1.15, "median_roe_pct": 13.5}
+        s = scoring.compute("bist", q, sec_, {}, has_statements=False)
+        self.assertEqual(s["value"], 87)  # same result as the original n8n rules
+        self.assertEqual(50 + sum(c["points"] for c in s["contributions"]), 87)
+        s2 = scoring.compute("bist", q, sec_, {"debt_to_equity": 3, "current_ratio": 0.8,
+                                                 "free_cash_flow": -1}, has_statements=True)
+        self.assertEqual(s2["value"], 87 + 5 - 5 - 3 - 3)
+
+    def test_bank_skips_ev_and_leverage(self):
+        s = scoring.compute("bist", {"roe_pct": 30, "net_margin_pct": 20, "pe": 5, "pb": 1, "ev_ebitda": None},
+                            {}, {"debt_to_equity": 9}, has_statements=True, is_bank=True)
+        rules = " ".join(c["rule"] for c in s["contributions"])
+        self.assertNotIn("EV/EBITDA", rules)
+        self.assertNotIn("Debt/equity", rules)
+
+
+# ---------------------------------------------------------------- end-to-end
+class TestEndToEnd(Base):
+    def test_bist_full(self):
+        s = core.build("THYAO")
+        self.assertNotIn("error", s)
+        self.assertEqual(s["currency"], "TRY")
+        self.assertEqual(s["financials"]["periods"][:2], ["2025", "2024"])
+        d = s["derived"]
+        self.assertEqual(d["debt_to_equity"], 0.3)
+        self.assertEqual(d["free_cash_flow"], 150)
+        self.assertEqual(d["dividend_per_share"], 3.0)          # only the last-12-month payment
+        self.assertEqual(d["dividend_yield_pct"], 1.0)          # 3 / 300
+        self.assertEqual(s["disclosures"]["recent"][0]["title"], "Finansal Rapor Özeti")
+        self.assertEqual(len(s["disclosures"]["upcoming"]), 1)
+        names = {x["source"]: x for x in s["sources_status"]}
+        self.assertTrue(names["İş Yatırım statements"]["ok"])
+        self.assertIn("skipped: no API key set", names["TCMB EVDS (optional key)"]["detail"])
+        self.assertIn("Prudence penalty (statements used", json.dumps(s["score"]))
+
+    def test_us_full_with_fred(self):
+        os.environ["FRED_API_KEY"] = "F"
+        s = core.build("AAPL", "us")
+        self.assertEqual(s["exchange"], "NASDAQ")              # OTC listing skipped
+        self.assertEqual(s["financials"]["source"], "SEC EDGAR")
+        self.assertEqual(s["derived"]["revenue_growth_yoy_pct"], 5.0)
+        self.assertEqual(s["derived"]["dividend_per_share"], 1.04)
+        self.assertEqual([f["form"] for f in s["disclosures"]["recent"]], ["8-K", "10-K", "10-Q"])
+        self.assertEqual(s["macro"]["fed_funds_rate_pct"], 3.9)
+
+    def test_evds_key_in_header_and_real_growth(self):
+        os.environ["EVDS_API_KEY"] = "K"
+        s = core.build("THYAO")
+        self.assertIn("real_revenue_growth_pct", s["derived"])
+        self.assertTrue(any("evds3" in u for u in self.router.calls))
+        self.assertFalse(any("key=K" in u for u in self.router.calls))
+
+    def test_source_outage_degrades_gracefully(self):
+        self.router.fail = {"MaliTablo", "kap.org.tr"}
+        s = core.build("THYAO")
+        self.assertNotIn("error", s)
+        self.assertIsNone(s["financials"])
+        self.assertIn("screener data, no audited statements", json.dumps(s["score"]))
+        failed = [x["source"] for x in s["sources_status"] if not x["ok"]]
+        self.assertIn("İş Yatırım statements", failed)
+        self.assertIn("KAP", failed)
+
+    def test_unknown_ticker(self):
+        s = core.build("NOPE")
+        self.assertIn("No data for 'NOPE'", s["error"])
+
+    def test_all_sources_down(self):
+        self.router.fail = {"tradingview", "yahoo"}
+        self.assertIn("Could not reach", core.build("THYAO")["error"])
+
+    def test_only_sections(self):
+        core.build("THYAO", sections={"quote"})
+        self.assertFalse(any("MaliTablo" in u or "yahoo" in u for u in self.router.calls))
+
+    def test_renderers(self):
+        snaps = [core.build("THYAO"), core.build("NASDAQ:AAPL")]
+        md = render.markdown(snaps, "tr")
+        self.assertIn("## Comparison", md)
+        self.assertIn("not directly comparable", md)
+        self.assertIn("Yatırım tavsiyesi değildir", md)
+        self.assertIn("Rule-based score", md)
+        csv_text = render.to_csv(snaps)
+        self.assertEqual(len(csv_text.strip().splitlines()), 3)
+        page = render.to_html(snaps)
+        self.assertTrue(page.startswith("<!DOCTYPE html>"))
+        self.assertIn("<table>", page)
+        for bad in ("strong buy", "price target", "hedef fiyat", "kesin al"):
+            self.assertNotIn(bad, md.lower())
+
+    def test_cli_json(self):
+        import io
+        import contextlib
+        sys.path.insert(0, os.path.join(HERE, "..", "scripts"))
+        import snapshot
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            snapshot.main(["THYAO", "--market", "bist", "--no-cache"])
+        data = json.loads(buf.getvalue())
+        self.assertEqual(data[0]["ticker"], "THYAO")
+
+
+if __name__ == "__main__":
+    unittest.main()
