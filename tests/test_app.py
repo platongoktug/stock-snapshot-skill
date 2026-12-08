@@ -90,13 +90,53 @@ class TestApp(unittest.TestCase):
     def test_track_writes_history(self):
         self.req("POST", "/report", {"mode": "stock", "tickers": "THYAO", "track": "1", "days": "0"})
         st, page = self.req("POST", "/report", {"mode": "stock", "tickers": "THYAO", "track": "1", "days": "0"})
-        self.assertIn("Changes since", page)
+        self.assertIn("Şu tarihten beri değişenler", page)
         self.assertTrue(os.listdir(os.path.join(self.tmp.name, "history")))
 
     def test_foreign_host_or_origin_blocked(self):
         self.assertEqual(self.req("GET", "/", host="evil.example")[0], 403)
         self.assertEqual(self.req("POST", "/report", {"mode": "stock", "tickers": "THYAO"},
                                   origin="https://evil.example")[0], 403)
+
+    def test_report_is_turkish_with_summary(self):
+        st, page = self.req("POST", "/report?lang=tr", {"mode": "stock", "tickers": "THYAO"})
+        self.assertIn("Temel analiz puanı", page)
+        self.assertIn("Tavsiye değildir", page)
+        for en in ("Price &amp; valuation", "Financial statements", "Net income", "Sources"):
+            self.assertNotIn(en, page)
+
+    def test_health_ping_and_icon(self):
+        self.assertEqual(self.req("GET", "/health"), (200, "stock-snapshot"))
+        self.assertEqual(self.req("POST", "/ping")[0], 204)
+        c = httpc.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        c.request("GET", "/icon.png", headers={"Host": f"127.0.0.1:{self.port}"})
+        r = c.getresponse()
+        self.assertEqual((r.status, r.getheader("Content-Type"), r.read()[:4]), (200, "image/png", b"\x89PNG"))
+        c.close()
+        st, page = self.req("GET", "/")
+        self.assertIn("/ping", page)          # heartbeat keeps the window-mode app alive
+        self.assertIn('rel="icon"', page)
+
+    def test_single_instance_file(self):
+        self.assertIsNone(app.running_instance())          # no file yet
+        app._remember_port(self.port)
+        self.assertEqual(app.running_instance(), f"http://127.0.0.1:{self.port}/")
+        app._forget_port(self.port)
+        self.assertIsNone(app.running_instance())
+        app._remember_port(1)                               # stale file: nothing listens there
+        self.assertIsNone(app.running_instance())
+        app._forget_port(1)
+
+    def test_idle_tracking(self):
+        a = app.Activity()
+        self.assertEqual(a.idle_for(), 0)     # never pinged: no auto stop yet
+        a.ping()
+        a.last_ping -= 60
+        self.assertGreater(a.idle_for(), 30)
+        a.start()
+        self.assertEqual(a.idle_for(), 0)     # a report is being built: never stop
+        a.end()
+        self.assertLess(a.idle_for(), 5)
 
     def test_js_literal_is_safe(self):
         self.assertEqual(app.js("a</script>b"), '"a<\\/script>b"')

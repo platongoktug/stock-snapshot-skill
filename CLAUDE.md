@@ -10,7 +10,9 @@ Stock snapshot for BIST and US stocks. Python 3.8+, standard library only.
 - `scripts/snapshot.py`: command line. `scripts/app.py`: local point-and-click page
   (127.0.0.1 only), started by `start.bat` / `start.command` / `start.sh`.
 - `scripts/snaplib/`: sources, ratios, quarterly maths, scoring, history, charts, rendering,
-  and `runner.py` (shared by the command line and the app).
+  `i18n.py` (Turkish/English report) and `runner.py` (shared by the command line and the app).
+- `install-windows.bat` → `scripts/install_shortcut.py` (Desktop/Start Menu shortcuts);
+  `scripts/make_icon.py` draws `assets/icon.*`.
 
 ## Rules
 
@@ -30,4 +32,5 @@ Stock snapshot for BIST and US stocks. Python 3.8+, standard library only.
   never filled with guesses.
 - Scoring changes update `reference/scoring.md` and its tests in the same commit.
 - New data sources are documented in `reference/sources.md`.
-- Docs: English in `README.md` and `SKILL.md`, Turkish in `README.tr.md`.
+- Docs: English in `README.md` and `SKILL.md`, Turkish in `README.tr.md`. New report labels get a
+  Turkish entry in `i18n.py`.

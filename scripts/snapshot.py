@@ -72,13 +72,11 @@ def main(argv=None):
     if a.format == "json":
         text = json.dumps(snaps, ensure_ascii=False, indent=2)
     elif a.format == "md":
-        text = render.markdown(snaps, a.lang, sort=a.sort, cards=cards)
+        text = render.markdown(snaps, a.lang, sort=a.sort, cards=cards, title=title)
     elif a.format == "csv":
-        text = render.to_csv(snaps, sort=a.sort)
+        text = render.to_csv(snaps, sort=a.sort, lang=a.lang)
     else:
-        text = render.to_html(snaps, a.lang, sort=a.sort, cards=cards)
-    if title and a.format in ("md", "html"):
-        text = text.replace("## Comparison", f"## {title}", 1).replace("<h2>Comparison</h2>", f"<h2>{title}</h2>", 1)
+        text = render.to_html(snaps, a.lang, sort=a.sort, cards=cards, title=title)
 
     if a.out:
         with open(a.out, "w", encoding="utf-8", newline="") as fh:
