@@ -15,11 +15,11 @@ def _tier(value, cuts, pts, label, missing_pts, add):
     if value is None or value <= 0:
         add(f"{label} missing or not positive", missing_pts)
     elif value <= best:
-        add(f"{label} {value:g} <= {best}", pts[0])
+        add(f"{label} {value:.2f} <= {best}", pts[0])
     elif value <= good:
-        add(f"{label} {value:g} <= {good}", pts[1])
+        add(f"{label} {value:.2f} <= {good}", pts[1])
     elif value > bad:
-        add(f"{label} {value:g} > {bad}", pts[2])
+        add(f"{label} {value:.2f} > {bad}", pts[2])
 
 
 def compute(market, quote, sector, derived, has_statements, is_bank=False):

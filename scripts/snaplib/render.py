@@ -90,7 +90,8 @@ def card(s, lang="en"):
                  ("Free cash flow", big(d.get("free_cash_flow"))),
                  ("FCF margin", f(d.get("fcf_margin_pct"), "%")),
                  ("Dividend per share", f(d.get("dividend_per_share"))),
-                 ("Dividend yield", f(d.get("dividend_yield_pct"), "%"))]
+                 ("Dividend yield", f(d.get("dividend_yield_pct"), "%")),
+                 ("Last cash dividend", d.get("last_dividend_date") or "n/a")]
         L.append(_row("Metric", "Value"))
         L.append(_row("---", "---"))
         for k, v in pairs:

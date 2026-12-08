@@ -49,12 +49,12 @@ CONCEPTS = {
     "dividends_per_share": [("us-gaap", "CommonStockDividendsPerShareDeclared", "USD/shares"),
                             ("us-gaap", "CommonStockDividendsPerShareCashPaid", "USD/shares")],
 }
-# Debt is assembled from parts (approximate; companies tag debt differently).
-DEBT_PARTS = {
-    "long_term": ["LongTermDebt", "LongTermDebtNoncurrent"],
-    "current": ["LongTermDebtCurrent", "DebtCurrent"],
-    "short_term": ["ShortTermBorrowings", "CommercialPaper"],
-}
+# Debt is assembled per fiscal year (approximate; companies tag debt differently):
+# LongTermDebt already includes the current portion; LongTermDebtNoncurrent does not.
+DEBT_TOTAL_LT = "LongTermDebt"
+DEBT_NONCURRENT = ["LongTermDebtNoncurrent"]
+DEBT_CURRENT_PORTION = ["LongTermDebtCurrent", "DebtCurrent"]
+DEBT_SHORT_TERM = ["ShortTermBorrowings", "CommercialPaper"]
 
 
 def cik_for(sym):
@@ -93,36 +93,65 @@ def annual_series(facts, taxonomy, concept, unit):
     return {k: v[0] for k, v in best.items()}
 
 
+def merged_series(facts, cands):
+    """Merge several candidate concepts into one {end: value} series.
+
+    Companies switch concepts over time (e.g. Revenues -> RevenueFromContractWith...),
+    so for each fiscal year end the first candidate that reports it wins.
+    Returns (series, concepts_used)."""
+    out, used = {}, []
+    for tax, concept, unit in cands:
+        s = annual_series(facts, tax, concept, unit)
+        added = False
+        for end, val in s.items():
+            if end not in out:
+                out[end] = val
+                added = True
+        if added:
+            used.append(f"{tax}:{concept}")
+    return out, used
+
+
+def _debt(facts, ends):
+    names = [DEBT_TOTAL_LT] + DEBT_NONCURRENT + DEBT_CURRENT_PORTION + DEBT_SHORT_TERM
+    cache = {n: annual_series(facts, "us-gaap", n, "USD") for n in names}
+    gaap = cache.__getitem__
+    first = lambda names, e: next((v for v in (gaap(n).get(e) for n in names) if v is not None), None)
+    lt_total = gaap(DEBT_TOTAL_LT)
+    vals, used = [], set()
+    for e in ends:
+        parts = []
+        if lt_total.get(e) is not None:
+            parts.append(lt_total[e]); used.add(DEBT_TOTAL_LT)
+        else:
+            for names in (DEBT_NONCURRENT, DEBT_CURRENT_PORTION):
+                v = first(names, e)
+                if v is not None:
+                    parts.append(v); used.update(n for n in names if gaap(n).get(e) is not None)
+        for n in DEBT_SHORT_TERM:
+            v = gaap(n).get(e)
+            if v is not None:
+                parts.append(v); used.add(n)
+        vals.append(sum(parts) if parts else None)
+    return vals, sorted(used)
+
+
 def extract(facts, years=4):
     series, labels = {}, {}
     for key, cands in CONCEPTS.items():
-        for tax, concept, unit in cands:
-            s = annual_series(facts, tax, concept, unit)
-            if s:
-                series[key], labels[key] = s, f"{tax}:{concept}"
-                break
-    debt = {}
-    for part, concepts in DEBT_PARTS.items():
-        for c in concepts:
-            s = annual_series(facts, "us-gaap", c, "USD")
-            if s:
-                debt[part] = (c, s)
-                break
+        s, used = merged_series(facts, cands)
+        if s:
+            series[key], labels[key] = s, " / ".join(used)
     # Fiscal year ends from flow items (revenue / net income), newest first.
     anchor = series.get("revenue") or series.get("net_income") or series.get("total_assets") or {}
     ends = sorted(anchor, reverse=True)[:years]
     if not ends:
         return None
-    items = {}
-    for key, s in series.items():
-        items[key] = [s.get(e) for e in ends]
-    if debt:
-        vals = []
-        for e in ends:
-            parts = [s.get(e) for _, s in debt.values()]
-            vals.append(sum(p for p in parts if p is not None) if any(p is not None for p in parts) else None)
-        items["financial_debt"] = vals
-        labels["financial_debt"] = " + ".join(f"us-gaap:{c}" for c, _ in debt.values()) + " (approximate)"
+    items = {key: [s.get(e) for e in ends] for key, s in series.items()}
+    debt, used = _debt(facts, ends)
+    if any(v is not None for v in debt):
+        items["financial_debt"] = debt
+        labels["financial_debt"] = " + ".join(f"us-gaap:{c}" for c in used) + " (approximate)"
     return ends, items, labels
 
 

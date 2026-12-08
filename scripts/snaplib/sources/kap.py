@@ -32,6 +32,16 @@ def member_oid(sym):
     return parse_oid_map(html).get(sym.upper())
 
 
+# Market-wide notices KAP lists on every company page; they say nothing about the company.
+NOISE = ("islem yasagi nedeniyle pay duyurusu", "viop islem iptali")
+
+
+def _is_noise(title):
+    from ..util import norm_label
+    t = norm_label(title)
+    return any(n in t for n in NOISE)
+
+
 def parse_disclosures(html, limit):
     seen, out = set(), []
     for date, idx, title in _DISC_RE.findall(html):
@@ -42,6 +52,8 @@ def parse_disclosures(html, limit):
             title = json.loads('"' + title + '"')
         except ValueError:
             pass
+        if _is_noise(title):
+            continue
         out.append({"date": date, "title": title,
                     "url": f"https://www.kap.org.tr/tr/Bildirim/{idx}"})
         if len(out) >= limit:
@@ -69,11 +81,18 @@ def fetch(sym, limit=8):
             headers={"Origin": "https://kap.org.tr",
                      "Referer": "https://kap.org.tr/tr/beklenen-bildirim-sorgu"},
             ttl=http.TTL_DAILY)
-        for it in (cal if isinstance(cal, list) else [])[:6]:
-            result["upcoming"].append({
-                "window_start": it.get("startDate"), "window_end": it.get("endDate"),
-                "subject": it.get("subject"), "period": it.get("ruleTypeTerm"),
-                "year": it.get("year")})
+        seen = set()
+        for it in (cal if isinstance(cal, list) else []):
+            row = {"window_start": it.get("startDate"), "window_end": it.get("endDate"),
+                   "subject": it.get("subject"), "period": it.get("ruleTypeTerm"),
+                   "year": it.get("year")}
+            key = tuple(row.values())
+            if key in seen:  # consolidated + solo reports show up as duplicates
+                continue
+            seen.add(key)
+            result["upcoming"].append(row)
+            if len(result["upcoming"]) >= 6:
+                break
     except http.FetchError:
         pass  # calendar is optional
     return result

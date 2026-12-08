@@ -53,6 +53,7 @@ def derive(fin, close=None, dividends=None, cpi_by_year=None, is_bank=False):
         cutoff = (date.today() - timedelta(days=365)).isoformat()
         per_share = sum(x.get("gross_per_share_try") or 0 for x in dividends["items"] if x["date"] >= cutoff)
         d["dividend_basis"] = "cash dividends paid in the last 12 months"
+        d["last_dividend_date"] = dividends["items"][0]["date"]
     elif fin.get("dividends_per_share") and fin["dividends_per_share"][0] is not None:
         per_share = fin["dividends_per_share"][0]
         d["dividend_basis"] = f"declared per share, fiscal year {d['period']}"

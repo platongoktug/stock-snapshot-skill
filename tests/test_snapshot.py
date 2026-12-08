@@ -64,9 +64,10 @@ KAP_COMPANIES = ('x\\"mkkMemberOid\\":\\"OID123\\",\\"kapMemberTitle\\":\\"TEST 
                  '\\"relatedMemberTitle\\":\\"\\",\\"stockCode\\":\\"THYAO, THY\\",y')
 KAP_DISCLOSURES = ('publishDate\\":\\"05.12.2026 18:01:02\\",\\"disclosureIndex\\":1600001,\\"a\\":1,'
                    '\\"title\\":\\"Finansal Rapor \\u00d6zeti\\"}'
+                   'publishDate\\":\\"03.12.2026 17:59:45\\",\\"disclosureIndex\\":1599999,\\"title\\":\\"SPK İşlem Yasağı Nedeniyle Pay Duyurusu\\"'
                    'publishDate\\":\\"01.12.2026 09:00:00\\",\\"disclosureIndex\\":1600000,\\"title\\":\\"Özel Durum Açıklaması\\"')
 KAP_CALENDAR = [{"startDate": "2027-02-01", "endDate": "2027-03-11", "subject": "Finansal Rapor",
-                 "ruleTypeTerm": "Yıllık", "year": "2026"}]
+                 "ruleTypeTerm": "Yıllık", "year": "2026"}] * 2  # consolidated + solo duplicates
 
 
 def fact(end, val, form="10-K", fp="FY", start=None, filed="2026-11-01"):
@@ -88,6 +89,7 @@ def companyfacts():
         return [fact(f"{y}-09-27", v, filed=f"{y}-11-01") for y, v in vals.items()]
 
     g = {
+        "Revenues": {"units": {"USD": dur({2018: 265e9, 2017: 229e9})}},  # old concept, stops in 2018
         "RevenueFromContractWithCustomerExcludingAssessedTax": {"units": {"USD": dur({2026: 420e9, 2025: 400e9, 2024: 380e9})}},
         "NetIncomeLoss": {"units": {"USD": dur({2026: 110e9, 2025: 100e9, 2024: 95e9})}},
         "Assets": {"units": {"USD": inst({2026: 360e9, 2025: 350e9, 2024: 340e9})}},
@@ -98,6 +100,7 @@ def companyfacts():
         "LiabilitiesCurrent": {"units": {"USD": inst({2026: 160e9, 2025: 150e9})}},
         "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": dur({2026: 120e9, 2025: 110e9})}},
         "PaymentsToAcquirePropertyPlantAndEquipment": {"units": {"USD": dur({2026: 12e9, 2025: 10e9})}},
+        "LongTermDebt": {"units": {"USD": inst({2026: 90e9})}},  # includes current portion
         "LongTermDebtNoncurrent": {"units": {"USD": inst({2026: 80e9, 2025: 85e9})}},
         "LongTermDebtCurrent": {"units": {"USD": inst({2026: 10e9, 2025: 9e9})}},
         "CommonStockDividendsPerShareDeclared": {"units": {"USD/shares": dur({2026: 1.04, 2025: 1.0})}},
@@ -227,7 +230,9 @@ class TestHelpers(unittest.TestCase):
         ends, items, labels = sec.extract(companyfacts())
         self.assertEqual(ends[0], "2026-09-27")
         self.assertEqual(items["revenue"][:3], [420e9, 400e9, 380e9])  # 10-Q noise ignored
-        self.assertEqual(items["financial_debt"][0], 90e9)
+        self.assertEqual(items["financial_debt"][:2], [90e9, 94e9])  # no double count
+        self.assertEqual(ends[3], "2018-09-27")                       # concepts merged across years
+        self.assertIn("RevenueFromContract", labels["revenue"])
         self.assertIn("approximate", labels["financial_debt"])
 
     def test_yahoo_summary(self):
@@ -283,6 +288,9 @@ class TestEndToEnd(Base):
         self.assertEqual(d["dividend_per_share"], 3.0)          # only the last-12-month payment
         self.assertEqual(d["dividend_yield_pct"], 1.0)          # 3 / 300
         self.assertEqual(s["disclosures"]["recent"][0]["title"], "Finansal Rapor Özeti")
+        titles = [x["title"] for x in s["disclosures"]["recent"]]
+        self.assertEqual(titles, ["Finansal Rapor Özeti", "Özel Durum Açıklaması"])  # market notice dropped
+        self.assertEqual(d["last_dividend_date"], s["dividends"]["items"][0]["date"])
         self.assertEqual(len(s["disclosures"]["upcoming"]), 1)
         names = {x["source"]: x for x in s["sources_status"]}
         self.assertTrue(names["İş Yatırım statements"]["ok"])
