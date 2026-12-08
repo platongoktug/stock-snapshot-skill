@@ -18,6 +18,8 @@ Usage:
     python3 snapshot.py THYAO --track                    # save this run
     python3 snapshot.py THYAO --changes 7 --track        # what changed vs >= 7 days ago
 
+  Point-and-click: python3 app.py (opens a local page in the browser).
+
 Formats: json (default, for agents), md, csv, html.
 Optional env vars: SEC_USER_AGENT, EVDS_API_KEY, FRED_API_KEY, STOCK_SNAPSHOT_HOME,
 STOCK_SNAPSHOT_NO_CACHE=1. Standard library only (Python 3.8+).
@@ -29,21 +31,10 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from snaplib import __version__, core, history, http, render  # noqa: E402
-from snaplib.sources import borsa_istanbul, tradingview  # noqa: E402
+from snaplib import __version__, http, render, runner  # noqa: E402
 
-SECTIONS = ("quote", "history", "financials", "quarterly", "dividends", "disclosures", "macro")
-SCREEN_SECTIONS = {"quote", "history"}
-MAX_SINGLE, MAX_SCREEN = 10, 120
-
-
-def read_watchlist(path):
-    out = []
-    with open(path, encoding="utf-8-sig") as fh:
-        for line in fh:
-            line = line.split("#", 1)[0]
-            out += [t.strip() for t in line.replace(";", ",").replace("\t", ",").replace(" ", ",").split(",") if t.strip()]
-    return out
+SECTIONS = runner.SECTIONS
+read_watchlist = runner.read_watchlist  # kept for callers and tests
 
 
 def main(argv=None):
@@ -67,62 +58,17 @@ def main(argv=None):
 
     if a.no_cache:
         http.set_cache(False)
-    tickers, screen, screen_name = list(a.tickers), False, None
-    if a.watchlist:
-        tickers += read_watchlist(a.watchlist)
-        screen = True
-    if a.index:
-        try:
-            screen_name, members = borsa_istanbul.constituents(a.index)
-        except http.FetchError as e:
-            ap.error(f"could not load index {a.index}: {e}")
-        tickers += [f"BIST:{t}" for t in members]
-        screen = True
-    tickers = list(dict.fromkeys(t.strip().upper() for t in tickers if t.strip()))
-    if not tickers:
-        ap.error("give tickers, --watchlist or --index")
-    cap = MAX_SCREEN if screen else MAX_SINGLE
-    if len(tickers) > cap:
-        print(f"note: only the first {cap} tickers were processed", file=sys.stderr)
-        tickers = tickers[:cap]
+    try:
+        p = runner.plan(a.tickers, a.watchlist, a.index, a.only, a.full)
+    except ValueError as e:
+        ap.error(str(e))
+    except OSError as e:
+        ap.error(f"could not read watchlist: {e}")
+    for n in p.notes:
+        print(f"note: {n}", file=sys.stderr)
 
-    sections = None
-    if a.only:
-        sections = {x.strip() for x in a.only.split(",") if x.strip()}
-        bad = sections - set(SECTIONS)
-        if bad:
-            ap.error(f"unknown section(s): {', '.join(sorted(bad))}")
-        sections.add("quote")
-    elif screen and len(tickers) > MAX_SINGLE and not a.full:
-        sections = set(SCREEN_SECTIONS)
-        print("note: screen mode fetches quote + price history only; add --full for statements", file=sys.stderr)
-
-    tradingview.reset()
-    try:  # one batch call for all BIST tickers; only an optimisation
-        parsed = [core.parse_ticker(t, a.market) for t in tickers]
-        tradingview.prefetch("bist", [sym for m, _, sym in parsed if m == "bist"])
-    except Exception:  # noqa: BLE001 - each ticker is still fetched on its own below
-        pass
-
-    macro_cache, snaps = {}, []
-    for t in tickers:
-        try:
-            s = core.build(t, a.market, macro_cache=macro_cache, sections=sections)
-        except ValueError as e:
-            s = {"input": t, "error": str(e)}
-        if a.changes is not None and not s.get("error"):
-            s["changes"] = history.changes_for(s, a.changes, a.history_dir)
-        if a.track and not s.get("error"):
-            try:
-                history.save(s, a.history_dir)
-            except OSError as e:
-                print(f"note: could not save history for {t}: {e}", file=sys.stderr)
-        snaps.append(s)
-
-    cards = not (screen and len(snaps) > MAX_SINGLE)
-    title = None
-    if screen_name:
-        title = f"{screen_name} ({len([s for s in snaps if not s.get('error')])} stocks)"
+    snaps = runner.run(p, a.market, a.track, a.changes, a.history_dir)
+    cards, title = runner.show_cards(p, snaps), runner.title_for(p, snaps)
     if a.format == "json":
         text = json.dumps(snaps, ensure_ascii=False, indent=2)
     elif a.format == "md":
