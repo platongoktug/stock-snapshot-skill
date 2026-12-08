@@ -360,6 +360,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send("", 204, "text/plain")
         if u.path == "/quit":
             self._send("bye", 200, "text/plain")
+            _forget_port(self.server.server_address[1])
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
         if u.path != "/report":
@@ -477,6 +478,7 @@ def _watchdog(srv):
         time.sleep(3)
         if ACTIVITY.idle_for() > IDLE_SECONDS:
             log("No open window; stopping.")
+            _forget_port(srv.server_address[1])
             srv.shutdown()
             return
 
