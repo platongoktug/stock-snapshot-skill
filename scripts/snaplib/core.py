@@ -56,7 +56,7 @@ class Status:
 def build(raw, default_market="bist", macro_cache=None, sections=None):
     market, exchange, sym = parse_ticker(raw, default_market)
     st = Status()
-    want = sections or {"quote", "history", "financials", "dividends", "disclosures", "macro"}
+    want = sections or {"quote", "history", "financials", "quarterly", "dividends", "disclosures", "macro"}
 
     tv = st.run(tradingview.NAME, tradingview.fetch, market, exchange, sym)
     hist = st.run(yahoo.NAME, yahoo.fetch, market, sym) if "history" in want else None
@@ -69,18 +69,21 @@ def build(raw, default_market="bist", macro_cache=None, sections=None):
         return {"input": raw, "market": market, "error": msg,
                 "sources_status": st.items, "fetched_at": now_iso()}
 
-    fin = divs = disc = mac = None
+    fin = qtr = divs = disc = mac = None
     if market == "bist":
         if "financials" in want:
             fin = st.run(isyatirim.NAME + " statements", isyatirim.fetch_financials, sym)
+        if "quarterly" in want:
+            qtr = st.run(isyatirim.NAME + " quarterly", isyatirim.fetch_quarters, sym,
+                         (fin or {}).get("group_code", "XI_29"))
         if "dividends" in want:
             divs = st.run(isyatirim.NAME + " dividends", isyatirim.fetch_dividends, sym)
         if "disclosures" in want:
             disc = st.run(kap.NAME, kap.fetch, sym)
-    elif {"financials", "dividends", "disclosures"} & want:
-        s = st.run(sec.NAME, sec.fetch, sym)
+    elif {"financials", "quarterly", "dividends", "disclosures"} & want:
+        s = st.run(sec.NAME, sec.fetch, sym, with_quarters="quarterly" in want)
         if s:
-            fin, disc = s.get("financials"), s.get("filings")
+            fin, disc, qtr = s.get("financials"), s.get("filings"), s.get("quarterly")
 
     if "macro" in want:
         cache = macro_cache if macro_cache is not None else {}
@@ -110,7 +113,7 @@ def build(raw, default_market="bist", macro_cache=None, sections=None):
         "company": (tv or {}).get("company") or ((fin or {}).get("company")),
         "sector": (tv or {}).get("sector"), "currency": CURRENCY[market],
         "quote": quote, "sector_stats": (tv or {}).get("sector_stats"),
-        "price_history": hist, "financials": fin, "derived": derived or None,
+        "price_history": hist, "financials": fin, "quarterly": qtr, "derived": derived or None,
         "dividends": divs, "disclosures": disc, "macro": mac,
         "score": score, "technical_notes": scoring.technical_notes(quote, hist),
         "missing_quote_fields": missing, "not_covered": NOT_COVERED,

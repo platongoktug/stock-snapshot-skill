@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from snaplib import __version__, core, http, render  # noqa: E402
 
-SECTIONS = ("quote", "history", "financials", "dividends", "disclosures", "macro")
+SECTIONS = ("quote", "history", "financials", "quarterly", "dividends", "disclosures", "macro")
 
 
 def main(argv=None):

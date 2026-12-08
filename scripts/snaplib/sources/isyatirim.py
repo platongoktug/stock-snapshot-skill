@@ -42,11 +42,12 @@ def _periods(today=None, count=4):
     return [last - i for i in range(count)]
 
 
-def _fetch_table(sym, group, years):
+def _fetch_table(sym, group, years, periods=None):
+    """years/periods: up to 4 (year, month) columns; month 12 = full year."""
     params = {"companyCode": sym, "exchange": "TRY", "financialGroup": group}
     for i, y in enumerate(years, 1):
         params[f"year{i}"] = y
-        params[f"period{i}"] = 12
+        params[f"period{i}"] = periods[i - 1] if periods else 12
     data = http.get_json(f"{BASE}/Common/Data.aspx/MaliTablo", params=params,
                          headers=HEADERS, ttl=http.TTL_FILINGS)
     return data.get("value") or [] if isinstance(data, dict) else []
@@ -105,6 +106,7 @@ def fetch_financials(sym, today=None):
             n = max(keep) + 1
             return {
                 "source": NAME, "basis": "annual (consolidated where reported)",
+                "group_code": group,
                 "statement_group": "bank (UFRS)" if group == "UFRS" else "industrial (XI_29)",
                 "currency": "TRY", "unit": "TRY",
                 "periods": [str(y) for y in years[:n]],
@@ -146,3 +148,45 @@ def fetch_dividends(sym, limit=8):
     out.sort(key=lambda x: x["date"], reverse=True)
     return {"source": NAME, "items": out[:limit],
             "note": "Per-share amount = gross rate / 100 (1 TRY nominal share)."}
+
+
+def _quarter_ends(today, count):
+    """Last `count` completed quarter ends as (year, month), newest first."""
+    y, m = today.year, (today.month - 1) // 3 * 3
+    if m == 0:
+        y, m = y - 1, 12
+    out = []
+    while len(out) < count:
+        out.append((y, m))
+        m -= 3
+        if m == 0:
+            y, m = y - 1, 12
+    return out  # the newest may not be reported yet; empty quarters are dropped later
+
+
+def fetch_quarters(sym, group="XI_29", today=None, quarters=8):
+    """Single-quarter figures for the last `quarters` quarters (BIST reports are year-to-date)."""
+    from .. import quarterly
+    today = today or datetime.now()
+    ends = _quarter_ends(today, quarters + 4)  # extra room: newest may be unreported, Q2-Q4 need the prior YTD
+    ytd, labels = {}, {}
+    for i in range(0, len(ends), 4):
+        chunk = ends[i:i + 4]
+        items = _fetch_table(sym, group, [c[0] for c in chunk], [c[1] for c in chunk])
+        values, lab = extract(items, len(chunk))
+        labels.update(lab)
+        for j, ym in enumerate(chunk):
+            row = {k: v[j] for k, v in values.items() if v[j] is not None}
+            if row.get("revenue") is not None or row.get("total_assets") is not None:
+                ytd[ym] = row
+    single = quarterly.decumulate(ytd)
+    keys = sorted((k for k in single if single[k].get("revenue") is not None
+                   or single[k].get("net_income") is not None), reverse=True)[:quarters]
+    if not keys:
+        return None
+    return quarterly.build(
+        [f"{y}Q{m // 3}" for y, m in keys], [single[k] for k in keys], NAME,
+        labels={k: v for k, v in labels.items() if k in quarterly.FLOW_KEYS + quarterly.BALANCE_KEYS},
+        note=("Turkish reports are year-to-date; single quarters are derived by subtraction. "
+              "Under TMS 29 each report is in the purchasing power of its own date, so derived "
+              "quarters and year-over-year changes are approximate."))

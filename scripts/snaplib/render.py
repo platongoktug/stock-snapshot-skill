@@ -103,6 +103,8 @@ def card(s, lang="en"):
             L.append(f"\n_{fin['inflation_accounting_note']}_")
         L.append("")
 
+    L.extend(quarter_block(s.get("quarterly"), fin.get("unit") if fin else s.get("currency")))
+
     disc = s.get("disclosures") or {}
     if disc.get("recent") or disc.get("upcoming"):
         L.append(f"**Recent filings / disclosures ({disc.get('source')})**\n")
@@ -144,6 +146,38 @@ def card(s, lang="en"):
     L.append("")
     L.append(f"_{s['disclaimer'].get(lang, s['disclaimer']['en'])}_\n")
     return "\n".join(L)
+
+
+def quarter_block(qt, unit):
+    if not qt or not qt.get("periods"):
+        return []
+    periods = qt["periods"][:8]
+    n = len(periods)
+    it, yoy = qt.get("items") or {}, qt.get("yoy_pct") or {}
+    L = [f"**Quarterly ({qt.get('source')}, {unit or ''})**\n", _row("Quarter", *periods),
+         _row("---", *["---"] * n)]
+    if it.get("revenue"):
+        L.append(_row("Revenue", *[big(v) for v in it["revenue"][:n]]))
+    if yoy.get("revenue"):
+        L.append(_row("Revenue YoY", *[f(v, "%") for v in yoy["revenue"][:n]]))
+    if it.get("net_income"):
+        L.append(_row("Net income", *[big(v) for v in it["net_income"][:n]]))
+    if yoy.get("net_income"):
+        L.append(_row("Net income YoY", *[f(v, "%") for v in yoy["net_income"][:n]]))
+    if qt.get("net_margin_pct"):
+        L.append(_row("Net margin", *[f(v, "%") for v in qt["net_margin_pct"][:n]]))
+    t = qt.get("ttm") or {}
+    bits = []
+    for k, label in (("revenue", "revenue"), ("net_income", "net income")):
+        if t.get(k) is not None:
+            g = f" ({f(t[k + '_growth_pct'], '%')} vs prior TTM)" if t.get(k + "_growth_pct") is not None else ""
+            bits.append(f"TTM {label} {big(t[k])}{g}")
+    if bits:
+        L.append("\n" + " · ".join(bits))
+    if qt.get("note"):
+        L.append(f"\n_{qt['note']}_")
+    L.append("")
+    return L
 
 
 COMPARE_COLS = [("Ticker", lambda s: s.get("ticker")), ("Exch.", lambda s: s.get("exchange")),

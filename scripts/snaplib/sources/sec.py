@@ -93,6 +93,75 @@ def annual_series(facts, taxonomy, concept, unit):
     return {k: v[0] for k, v in best.items()}
 
 
+QUARTER_FORMS = ("10-Q", "10-Q/A") + ANNUAL_FORMS
+
+
+def _facts(facts, taxonomy, concept, unit):
+    units = (((facts.get("facts") or {}).get(taxonomy) or {}).get(concept) or {}).get("units") or {}
+    return units.get(unit, [])
+
+
+def quarterly_flow(facts, taxonomy, concept, unit):
+    """{quarter_end: value} for a flow item: 3-month facts from 10-Q filings, and
+    Q4 = full fiscal year (10-K) minus the three quarters inside it."""
+    q, fy = {}, {}
+    for e in _facts(facts, taxonomy, concept, unit):
+        if e.get("form") not in QUARTER_FORMS or not e.get("start"):
+            continue
+        d, val = _days(e["start"], e.get("end")), num(e.get("val"))
+        if d is None or val is None:
+            continue
+        filed = e.get("filed") or ""
+        if 80 <= d <= 100:
+            if e["end"] not in q or filed > q[e["end"]][2]:
+                q[e["end"]] = (val, e["start"], filed)
+        elif 330 <= d <= 400 and e.get("form") in ANNUAL_FORMS:
+            if e["end"] not in fy or filed > fy[e["end"]][2]:
+                fy[e["end"]] = (val, e["start"], filed)
+    out = {end: v[0] for end, v in q.items()}
+    for end, (val, start, _) in fy.items():
+        if end in out:
+            continue
+        inside = [v[0] for qe, v in q.items() if start <= v[1] and qe < end]
+        if len(inside) == 3:
+            out[end] = val - sum(inside)
+    return out
+
+
+def quarterly_instant(facts, taxonomy, concept, unit):
+    best = {}
+    for e in _facts(facts, taxonomy, concept, unit):
+        if e.get("form") not in QUARTER_FORMS or e.get("start"):
+            continue
+        val, filed = num(e.get("val")), e.get("filed") or ""
+        if val is not None and e.get("end") and (e["end"] not in best or filed > best[e["end"]][1]):
+            best[e["end"]] = (val, filed)
+    return {k: v[0] for k, v in best.items()}
+
+
+def extract_quarters(facts, quarters=8):
+    from .. import quarterly
+    series = {}
+    for key in quarterly.FLOW_KEYS + quarterly.BALANCE_KEYS:
+        if key == "financial_debt":
+            continue
+        merged = {}
+        fn = quarterly_flow if key in quarterly.FLOW_KEYS else quarterly_instant
+        for tax, concept, unit in CONCEPTS.get(key, []):
+            for end, val in fn(facts, tax, concept, unit).items():
+                merged.setdefault(end, val)
+        if merged:
+            series[key] = merged
+    anchor = series.get("revenue") or series.get("net_income") or {}
+    ends = sorted(anchor, reverse=True)[:quarters]
+    if not ends:
+        return None
+    rows = [{k: s.get(e) for k, s in series.items()} for e in ends]
+    return quarterly.build(
+        list(ends), rows, NAME, period_end_dates=ends,
+        note="Fiscal quarters; Q4 is derived as full year minus the first three quarters.")
+
+
 def merged_series(facts, cands):
     """Merge several candidate concepts into one {end: value} series.
 
@@ -155,7 +224,7 @@ def extract(facts, years=4):
     return ends, items, labels
 
 
-def fetch(sym, years=4):
+def fetch(sym, years=4, with_quarters=True):
     cik, title = cik_for(sym)
     if not cik:
         raise http.FetchError(f"SEC: ticker {sym} not found in EDGAR")
@@ -173,6 +242,12 @@ def fetch(sym, years=4):
             "dividends_per_share": dps,
             "url": f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik}&type=10-K",
         }
+    quarters = None
+    if with_quarters:
+        try:
+            quarters = extract_quarters(facts)
+        except (KeyError, TypeError, ValueError):
+            quarters = None
     filings = None
     try:
         sub = http.get_json(f"https://data.sec.gov/submissions/CIK{cik:010d}.json",
@@ -193,4 +268,4 @@ def fetch(sym, years=4):
                    "url": f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik}"}
     except http.FetchError:
         pass
-    return {"cik": cik, "title": title, "financials": fin, "filings": filings}
+    return {"cik": cik, "title": title, "financials": fin, "filings": filings, "quarterly": quarters}
