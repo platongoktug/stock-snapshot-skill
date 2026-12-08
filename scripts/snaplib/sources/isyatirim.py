@@ -164,8 +164,18 @@ def _quarter_ends(today, count):
     return out  # the newest may not be reported yet; empty quarters are dropped later
 
 
-def fetch_quarters(sym, group="XI_29", today=None, quarters=8):
-    """Single-quarter figures for the last `quarters` quarters (BIST reports are year-to-date)."""
+def fetch_quarters(sym, group=None, today=None, quarters=8):
+    """Single-quarter figures for the last `quarters` quarters (BIST reports are year-to-date).
+    Tries the given statement group first, then the other one (industrial vs bank)."""
+    order = [group] + [g for g in GROUPS if g != group] if group else list(GROUPS)
+    for g in order:
+        res = _fetch_quarters(sym, g, today, quarters)
+        if res:
+            return res
+    return None
+
+
+def _fetch_quarters(sym, group, today, quarters):
     from .. import quarterly
     today = today or datetime.now()
     ends = _quarter_ends(today, quarters + 4)  # extra room: newest may be unreported, Q2-Q4 need the prior YTD
@@ -173,6 +183,8 @@ def fetch_quarters(sym, group="XI_29", today=None, quarters=8):
     for i in range(0, len(ends), 4):
         chunk = ends[i:i + 4]
         items = _fetch_table(sym, group, [c[0] for c in chunk], [c[1] for c in chunk])
+        if not items and i == 0:
+            return None  # wrong statement group for this company
         values, lab = extract(items, len(chunk))
         labels.update(lab)
         for j, ym in enumerate(chunk):

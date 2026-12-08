@@ -60,6 +60,40 @@ def sermaye():
     return {"d": json.dumps(items)}
 
 
+def malitablo_quarters(q):
+    """YTD columns: single-quarter revenue = 100 + 10*(year-2024) + quarter, so YTD sums them."""
+    cols = []
+    for i in range(1, 5):
+        if f"year{i}" in q:
+            cols.append((int(q[f"year{i}"]), int(q[f"period{i}"])))
+
+    def ytd(y, m, scale=1):
+        if y > 2026 or (y == 2026 and m > 9):
+            return None  # not reported yet
+        return sum((100 + 10 * (y - 2024) + k) * scale for k in range(1, m // 3 + 1))
+    rows = [("3C", "Satış Gelirleri", 1), ("3Z", "Ana Ortaklık Payları", 0.1),
+            ("4C", "İşletme Faaliyetlerinden Kaynaklanan Net Nakit", 0.2)]
+    value = []
+    for code, desc, scale in rows:
+        item = {"itemCode": code, "itemDescTr": desc}
+        for i, (y, m) in enumerate(cols, 1):
+            v = ytd(y, m, scale)
+            item[f"value{i}"] = None if v is None else str(v)
+        value.append(item)
+    bal = {"itemCode": "1BL", "itemDescTr": "TOPLAM VARLIKLAR"}
+    for i, (y, m) in enumerate(cols, 1):
+        bal[f"value{i}"] = None if ytd(y, m) is None else str(1000 + y + m)
+    value.append(bal)
+    return {"value": value}
+
+
+INDEX_CSV = ("ENDEKS KODU;ENDEKS ADI;BILESEN KODU;BULTEN_ADI\n"
+             "INDEX CODE;INDEX NAME;CONSTITUENT CODE;NAME\n"
+             "XU030;BIST 30;THYAO.E;TURK HAVA YOLLARI\n"
+             "XU030;BIST 30;AKBNK.E;AKBANK\n"
+             "XU100;BIST 100;THYAO.E;TURK HAVA YOLLARI\n")
+
+
 KAP_COMPANIES = ('x\\"mkkMemberOid\\":\\"OID123\\",\\"kapMemberTitle\\":\\"TEST HAVA\\",'
                  '\\"relatedMemberTitle\\":\\"\\",\\"stockCode\\":\\"THYAO, THY\\",y')
 KAP_DISCLOSURES = ('publishDate\\":\\"05.12.2026 18:01:02\\",\\"disclosureIndex\\":1600001,\\"a\\":1,'
@@ -78,19 +112,34 @@ def fact(end, val, form="10-K", fp="FY", start=None, filed="2026-11-01"):
 
 
 def companyfacts():
-    def dur(vals):
+    def dur(vals, noise=True):
         out = []
         for y, v in vals.items():
             out.append(fact(f"{y}-09-27", v, start=f"{y - 1}-09-29", filed=f"{y}-11-01"))
-            out.append(fact(f"{y}-06-28", v / 4, form="10-Q", fp="Q3", start=f"{y}-03-30"))  # noise
+            if noise:  # a 10-Q fact that must never be read as an annual figure
+                out.append(fact(f"{y}-06-28", v / 4, form="10-Q", fp="Q3", start=f"{y}-03-30"))
         return out
 
     def inst(vals):
         return [fact(f"{y}-09-27", v, filed=f"{y}-11-01") for y, v in vals.items()]
 
+    def quarters(fy, base):
+        """Fiscal year ending fy-09-27: Q1 ends Dec, Q2 Mar, Q3 Jun (10-Q, 3-month facts)."""
+        s0 = f"{fy - 1}-09-29"
+        ends = [f"{fy - 1}-12-27", f"{fy}-03-28", f"{fy}-06-27"]
+        starts = [s0, f"{fy - 1}-12-28", f"{fy}-03-29"]
+        return [fact(e, base + i * 1e9, form="10-Q", fp=f"Q{i + 1}", start=st, filed=e)
+                for i, (e, st) in enumerate(zip(ends, starts))]
+
+    def ytd_cf(fy, per_q):
+        s0 = f"{fy - 1}-09-29"
+        ends = [f"{fy - 1}-12-27", f"{fy}-03-28", f"{fy}-06-27"]
+        return [fact(e, per_q * (i + 1), form="10-Q", fp=f"Q{i + 1}", start=s0, filed=e) for i, e in enumerate(ends)]
+
     g = {
         "Revenues": {"units": {"USD": dur({2018: 265e9, 2017: 229e9})}},  # old concept, stops in 2018
-        "RevenueFromContractWithCustomerExcludingAssessedTax": {"units": {"USD": dur({2026: 420e9, 2025: 400e9, 2024: 380e9})}},
+        "RevenueFromContractWithCustomerExcludingAssessedTax": {"units": {"USD": dur({2026: 420e9, 2025: 400e9, 2024: 380e9}, noise=False)
+                                                                         + quarters(2026, 100e9) + quarters(2025, 95e9)}},
         "NetIncomeLoss": {"units": {"USD": dur({2026: 110e9, 2025: 100e9, 2024: 95e9})}},
         "Assets": {"units": {"USD": inst({2026: 360e9, 2025: 350e9, 2024: 340e9})}},
         "Liabilities": {"units": {"USD": inst({2026: 290e9, 2025: 300e9, 2024: 280e9})}},
@@ -98,7 +147,8 @@ def companyfacts():
         "CashAndCashEquivalentsAtCarryingValue": {"units": {"USD": inst({2026: 30e9, 2025: 28e9})}},
         "AssetsCurrent": {"units": {"USD": inst({2026: 150e9, 2025: 140e9})}},
         "LiabilitiesCurrent": {"units": {"USD": inst({2026: 160e9, 2025: 150e9})}},
-        "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": dur({2026: 120e9, 2025: 110e9})}},
+        "NetCashProvidedByUsedInOperatingActivities": {"units": {"USD": dur({2026: 120e9, 2025: 110e9}, noise=False)
+                                                                  + ytd_cf(2026, 25e9)}},
         "PaymentsToAcquirePropertyPlantAndEquipment": {"units": {"USD": dur({2026: 12e9, 2025: 10e9})}},
         "LongTermDebt": {"units": {"USD": inst({2026: 90e9})}},  # includes current portion
         "LongTermDebtNoncurrent": {"units": {"USD": inst({2026: 80e9, 2025: 85e9})}},
@@ -151,16 +201,22 @@ class Router:
                     {"s": f"NASDAQ:{sym}", "d": tv_row(sym, "Technology", 200, 28, 40, 22, 150, 25)}]})
             if body.get("filter"):
                 return json.dumps({"data": [{"d": ["X", 5 + i, 0.8 + i * 0.1, 10 + i, 5]} for i in range(8)]})
-            t = body["symbols"]["tickers"][0].split(":")[1]
-            if t == "NOPE":
-                return json.dumps({"data": []})
-            return json.dumps({"data": [{"d": tv_row(t)}]})
+            rows = []
+            for full in body["symbols"]["tickers"]:
+                t = full.split(":")[1]
+                if t != "NOPE":
+                    rows.append({"s": full, "d": tv_row(t)})
+            return json.dumps({"data": rows})
         if "finance.yahoo.com" in url:
             if "NOPE" in url:
                 raise http.FetchError("query1.finance.yahoo.com: HTTP 404")
             return json.dumps(yahoo_chart())
         if "MaliTablo" in url:
-            return json.dumps(malitablo())
+            import urllib.parse as up
+            q = dict(up.parse_qsl(up.urlparse(url).query))
+            if all(q.get(f"period{i}") == "12" for i in range(1, 5) if f"period{i}" in q):
+                return json.dumps(malitablo())
+            return json.dumps(malitablo_quarters(q))
         if "GetSermayeArttirimlari" in url:
             return json.dumps(sermaye())
         if "bist-sirketler" in url:
@@ -169,6 +225,8 @@ class Router:
             return KAP_DISCLOSURES
         if "expected-disclosure-inquiry" in url:
             return json.dumps(KAP_CALENDAR)
+        if "hisse_endeks_ds.csv" in url:
+            return INDEX_CSV
         if "company_tickers.json" in url:
             return json.dumps({"0": {"cik_str": 320193, "ticker": "AAPL", "title": "Test Inc"}})
         if "companyfacts" in url:
@@ -190,6 +248,8 @@ class Base(unittest.TestCase):
         self.router = Router()
         self._orig = http.request
         http.request = self.router
+        from snaplib.sources import tradingview
+        tradingview.reset()
         for k in ("EVDS_API_KEY", "FRED_API_KEY"):
             os.environ.pop(k, None)
 
@@ -361,6 +421,127 @@ class TestEndToEnd(Base):
             snapshot.main(["THYAO", "--market", "bist", "--no-cache"])
         data = json.loads(buf.getvalue())
         self.assertEqual(data[0]["ticker"], "THYAO")
+
+
+class TestQuarterly(Base):
+    def test_decumulate_and_ttm(self):
+        from snaplib import quarterly
+        ytd = {(2025, 3): {"revenue": 10}, (2025, 6): {"revenue": 25}, (2025, 9): {"revenue": 45},
+               (2025, 12): {"revenue": 70}, (2026, 3): {"revenue": 12}, (2026, 9): {"revenue": 50}}
+        q = quarterly.decumulate(ytd)
+        self.assertEqual([q[(2025, m)]["revenue"] for m in (3, 6, 9, 12)], [10, 15, 20, 25])
+        self.assertNotIn((2026, 9), q)  # 6M missing, cannot derive Q3
+        rows = [{"revenue": v} for v in (30, 28, 26, 24, 25, 20, 15, 10)]
+        b = quarterly.build([str(i) for i in range(8)], rows, "x")
+        self.assertEqual(b["ttm"]["revenue"], 108)
+        self.assertEqual(b["ttm"]["revenue_growth_pct"], 54.29)
+        self.assertEqual(b["yoy_pct"]["revenue"][0], 20.0)
+
+    def test_bist_quarters_from_ytd(self):
+        from snaplib.sources import isyatirim
+        q = isyatirim.fetch_quarters("THYAO", today=datetime(2026, 12, 8))
+        self.assertEqual(q["periods"][0], "2026Q3")  # Q4 2026 not reported yet
+        self.assertEqual(q["items"]["revenue"][:4], [123, 122, 121, 114])  # single quarters, not YTD
+        self.assertEqual(q["yoy_pct"]["revenue"][0], round((123 / 113 - 1) * 100, 2))
+        self.assertEqual(q["items"]["total_assets"][0], 1000 + 2026 + 9)  # balance items not subtracted
+
+    def test_us_quarters_q4_and_ytd_cashflow(self):
+        q = sec.extract_quarters(companyfacts())
+        self.assertEqual(q["periods"][:4], ["2026-09-27", "2026-06-27", "2026-03-28", "2025-12-27"])
+        rev = q["items"]["revenue"]
+        self.assertEqual(rev[1:4], [102e9, 101e9, 100e9])
+        self.assertEqual(rev[0], 420e9 - 303e9)                 # Q4 = FY - 9M
+        self.assertEqual(q["items"]["operating_cf"][:4], [45e9, 25e9, 25e9, 25e9])  # from YTD facts
+
+    def test_quarterly_in_card(self):
+        md = render.card(core.build("THYAO"))
+        self.assertIn("**Quarterly (İş Yatırım", md)
+
+
+class TestScreens(Base):
+    def test_index_csv(self):
+        from snaplib.sources import borsa_istanbul
+        self.assertEqual(borsa_istanbul.constituents("bist30"), ("XU030", ["THYAO", "AKBNK"]))
+        with self.assertRaises(http.FetchError):
+            borsa_istanbul.constituents("XU999")
+
+    def test_watchlist_file(self):
+        import tempfile
+        import snapshot
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as fh:
+            fh.write("# my list\nTHYAO, AKBNK\nNASDAQ:AAPL  # us\n\n")
+        try:
+            self.assertEqual(snapshot.read_watchlist(fh.name), ["THYAO", "AKBNK", "NASDAQ:AAPL"])
+        finally:
+            os.unlink(fh.name)
+
+    def test_index_screen_cli_batches_and_sorts(self):
+        import io
+        import contextlib
+        import snapshot
+        buf, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
+            snapshot.main(["--index", "XU030", "--format", "md", "--sort", "pe", "--no-cache"])
+        out = buf.getvalue()
+        self.assertIn("## XU030 (2 stocks)", out)
+        self.assertIn("not a ranking of investments", out)
+        tv_calls = [u for u in self.router.calls if "tradingview" in u]
+        self.assertLessEqual(len(tv_calls), 3)  # 1 batch + 1 sector (memoised), not 2 per ticker
+
+    def test_sort_puts_missing_last(self):
+        a = {"ticker": "A", "market": "bist", "quote": {"pe": 5}}
+        b = {"ticker": "B", "market": "bist", "quote": {"pe": None}}
+        c = {"ticker": "C", "market": "bist", "quote": {"pe": 2}}
+        self.assertEqual([s["ticker"] for s in render.sort_snaps([a, b, c], "pe")], ["C", "A", "B"])
+
+
+class TestHistory(Base):
+    def test_track_and_changes(self):
+        import tempfile
+        from datetime import timezone as tz
+        from snaplib import history
+        with tempfile.TemporaryDirectory() as d:
+            s1 = core.build("THYAO")
+            s1["fetched_at"] = "2026-11-20T10:00:00+00:00"
+            s1["disclosures"]["recent"] = s1["disclosures"]["recent"][1:]   # pretend one filing is new
+            s1["quote"]["close"] = 250.0
+            history.save(s1, d)
+            s2 = core.build("THYAO")
+            ch = history.changes_for(s2, 7, d, now=datetime(2026, 12, 8, tzinfo=tz.utc))
+            self.assertEqual(ch["status"], "ok")
+            price = next(m for m in ch["metrics"] if m["metric"] == "Price")
+            self.assertEqual(price["change_pct"], 20.0)
+            self.assertEqual(len(ch["new_disclosures"]), 1)
+            md = render.card(dict(s2, changes=ch))
+            self.assertIn("**Changes since 2026-11-20", md)
+            empty = history.changes_for(core.build("AKBNK"), 7, d)
+            self.assertTrue(empty["status"].startswith("no earlier"))
+
+    def test_baseline_shorter_window(self):
+        from datetime import timezone as tz
+        from snaplib import history
+        recs = [{"fetched_at": "2026-12-06T00:00:00+00:00"}, {"fetched_at": "2026-12-07T00:00:00+00:00"}]
+        base, full = history.pick_baseline(recs, 7, now=datetime(2026, 12, 8, tzinfo=tz.utc))
+        self.assertFalse(full)
+        self.assertEqual(base["fetched_at"], "2026-12-06T00:00:00+00:00")
+
+
+class TestCharts(Base):
+    def test_html_report_has_charts(self):
+        page = render.to_html([core.build("THYAO"), core.build("NASDAQ:AAPL")], "tr")
+        self.assertEqual(page.count("<svg"), 6)   # price + annual + quarterly for each
+        self.assertIn("prefers-color-scheme:dark", page)
+        self.assertIn("<title>", page)
+        self.assertNotIn("**", page)
+
+    def test_nice_ticks_and_negative_bars(self):
+        from snaplib import charts
+        self.assertEqual(charts.nice_ticks(0, 95), [0, 25, 50, 75, 100])
+        self.assertEqual(charts.nice_ticks(0, 123)[-1], 150)  # top tick covers the max
+        self.assertEqual(charts.axis_label(50.0), "50")
+        svg = charts.bar_chart(["a", "b"], [("Net income", [10, -5])], "t")
+        self.assertEqual(svg.count('class="s1 fill"'), 2)
+        self.assertEqual(charts.compact(1.5e12), "1.5T")
 
 
 if __name__ == "__main__":

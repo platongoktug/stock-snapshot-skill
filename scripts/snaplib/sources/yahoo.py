@@ -63,6 +63,7 @@ def summarize(pts, meta, ysym, adjusted=False):
         "volatility_annualized_pct": r2(vol),
         "max_drawdown_pct": r2(mdd * 100),
         "adjusted_for_dividends_splits": adjusted,
+        "series": [[d(t), r2(c)] for t, c in pts[::5]] + ([[d(pts[-1][0]), r2(pts[-1][1])]] if (len(pts) - 1) % 5 else []),
         "source": NAME,
         "url": f"https://finance.yahoo.com/quote/{ysym}",
     }

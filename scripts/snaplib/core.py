@@ -75,7 +75,7 @@ def build(raw, default_market="bist", macro_cache=None, sections=None):
             fin = st.run(isyatirim.NAME + " statements", isyatirim.fetch_financials, sym)
         if "quarterly" in want:
             qtr = st.run(isyatirim.NAME + " quarterly", isyatirim.fetch_quarters, sym,
-                         (fin or {}).get("group_code", "XI_29"))
+                         (fin or {}).get("group_code"))
         if "dividends" in want:
             divs = st.run(isyatirim.NAME + " dividends", isyatirim.fetch_dividends, sym)
         if "disclosures" in want:

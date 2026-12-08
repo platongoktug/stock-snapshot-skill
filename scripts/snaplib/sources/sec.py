@@ -102,29 +102,44 @@ def _facts(facts, taxonomy, concept, unit):
 
 
 def quarterly_flow(facts, taxonomy, concept, unit):
-    """{quarter_end: value} for a flow item: 3-month facts from 10-Q filings, and
-    Q4 = full fiscal year (10-K) minus the three quarters inside it."""
-    q, fy = {}, {}
+    """{quarter_end: value} for a flow item.
+
+    Uses 3-month facts where filed; otherwise derives quarters from year-to-date facts
+    that share a fiscal-year start (cash-flow items are only reported year-to-date):
+    Q2 = 6M - 3M, Q3 = 9M - 6M, Q4 = FY - 9M."""
+    direct, by_start = {}, {}
     for e in _facts(facts, taxonomy, concept, unit):
         if e.get("form") not in QUARTER_FORMS or not e.get("start"):
             continue
         d, val = _days(e["start"], e.get("end")), num(e.get("val"))
-        if d is None or val is None:
+        if d is None or val is None or not 80 <= d <= 400:
             continue
         filed = e.get("filed") or ""
-        if 80 <= d <= 100:
-            if e["end"] not in q or filed > q[e["end"]][2]:
-                q[e["end"]] = (val, e["start"], filed)
-        elif 330 <= d <= 400 and e.get("form") in ANNUAL_FORMS:
-            if e["end"] not in fy or filed > fy[e["end"]][2]:
-                fy[e["end"]] = (val, e["start"], filed)
-    out = {end: v[0] for end, v in q.items()}
-    for end, (val, start, _) in fy.items():
-        if end in out:
-            continue
-        inside = [v[0] for qe, v in q.items() if start <= v[1] and qe < end]
-        if len(inside) == 3:
-            out[end] = val - sum(inside)
+        if 80 <= d <= 100 and (e["end"] not in direct or filed > direct[e["end"]][1]):
+            direct[e["end"]] = (val, filed)
+        grp = by_start.setdefault(e["start"], {})
+        if e["end"] not in grp or filed > grp[e["end"]][1]:
+            grp[e["end"]] = (val, filed)
+    out = {}
+    for start, grp in by_start.items():
+        prev_end, prev_val = None, None
+        for end in sorted(grp):
+            val = grp[end][0]
+            if prev_end is None:
+                if 80 <= (_days(start, end) or 0) <= 100:
+                    out.setdefault(end, val)
+            elif 80 <= (_days(prev_end, end) or 0) <= 100:
+                out.setdefault(end, val - prev_val)
+            prev_end, prev_val = end, val
+    out.update({end: v[0] for end, v in direct.items()})  # reported 3-month figures win
+    # Q4 when only 3-month quarters and the full year are filed: FY minus the three quarters.
+    for start, grp in by_start.items():
+        for end, (val, _) in grp.items():
+            if end in out or not 330 <= (_days(start, end) or 0) <= 400:
+                continue
+            inside = [v for qe, v in out.items() if start < qe < end]
+            if len(inside) == 3:
+                out[end] = val - sum(inside)
     return out
 
 

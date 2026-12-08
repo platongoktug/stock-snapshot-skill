@@ -44,6 +44,7 @@ def card(s, lang="en"):
     L = []
     L.append(f"## {s['ticker']} · {s.get('company') or ''} ({s.get('exchange')}, {cur})")
     L.append(f"Sector: {s.get('sector') or 'n/a'} · fetched {s['fetched_at']}\n")
+    L.extend(changes_block(s.get("changes")))
 
     L.append("**Price & valuation**\n")
     L.append(_row("Metric", "Value", "Sector median"))
@@ -180,66 +181,141 @@ def quarter_block(qt, unit):
     return L
 
 
-COMPARE_COLS = [("Ticker", lambda s: s.get("ticker")), ("Exch.", lambda s: s.get("exchange")),
-                ("Price", lambda s: f((s.get("quote") or {}).get("close"))),
-                ("P/E", lambda s: f((s.get("quote") or {}).get("pe"))),
-                ("Sector P/E", lambda s: f((s.get("sector_stats") or {}).get("median_pe"))),
-                ("P/B", lambda s: f((s.get("quote") or {}).get("pb"))),
-                ("ROE %", lambda s: f((s.get("quote") or {}).get("roe_pct"))),
-                ("Net margin %", lambda s: f((s.get("quote") or {}).get("net_margin_pct"))),
-                ("D/E", lambda s: f((s.get("derived") or {}).get("debt_to_equity"))),
-                ("1y return %", lambda s: f((s.get("price_history") or {}).get("return_pct"))),
-                ("Score", lambda s: (s.get("score") or {}).get("value")),
-                ("Risk", lambda s: (s.get("score") or {}).get("risk_level"))]
+def _q(s, k):
+    return (s.get("quote") or {}).get(k)
 
 
-def compare(snaps):
+# (header, cell formatter, sort value)
+COMPARE_COLS = [
+    ("Ticker", lambda s: s.get("ticker"), lambda s: s.get("ticker") or ""),
+    ("Exch.", lambda s: s.get("exchange"), None),
+    ("Sector", lambda s: (s.get("sector") or "")[:22], None),
+    ("Price", lambda s: f(_q(s, "close")), None),
+    ("Mkt cap", lambda s: big(_q(s, "market_cap")), lambda s: _q(s, "market_cap")),
+    ("P/E", lambda s: f(_q(s, "pe")), lambda s: _q(s, "pe")),
+    ("Sector P/E", lambda s: f((s.get("sector_stats") or {}).get("median_pe")), None),
+    ("P/B", lambda s: f(_q(s, "pb")), lambda s: _q(s, "pb")),
+    ("ROE %", lambda s: f(_q(s, "roe_pct")), lambda s: _q(s, "roe_pct")),
+    ("Net margin %", lambda s: f(_q(s, "net_margin_pct")), lambda s: _q(s, "net_margin_pct")),
+    ("D/E", lambda s: f((s.get("derived") or {}).get("debt_to_equity")),
+     lambda s: (s.get("derived") or {}).get("debt_to_equity")),
+    ("1y return %", lambda s: f((s.get("price_history") or {}).get("return_pct")),
+     lambda s: (s.get("price_history") or {}).get("return_pct")),
+    ("Volatility %", lambda s: f((s.get("price_history") or {}).get("volatility_annualized_pct")),
+     lambda s: (s.get("price_history") or {}).get("volatility_annualized_pct")),
+    ("Score", lambda s: (s.get("score") or {}).get("value"), lambda s: (s.get("score") or {}).get("value")),
+]
+SORT_KEYS = {"ticker": "Ticker", "mcap": "Mkt cap", "pe": "P/E", "pb": "P/B", "roe": "ROE %",
+             "margin": "Net margin %", "de": "D/E", "return": "1y return %",
+             "volatility": "Volatility %", "score": "Score"}
+
+
+def sort_snaps(snaps, sort=None, desc=None):
     ok = [s for s in snaps if not s.get("error")]
+    if not sort:
+        return ok
+    header = SORT_KEYS[sort]
+    key = next(k for h, _, k in COMPARE_COLS if h == header)
+    if desc is None:
+        desc = sort in ("mcap", "roe", "margin", "return", "score")
+    have = [s for s in ok if key(s) is not None]
+    miss = [s for s in ok if key(s) is None]
+    return sorted(have, key=key, reverse=desc) + miss
+
+
+def compare(snaps, sort=None, title="Comparison"):
+    ok = sort_snaps(snaps, sort)
     if len(ok) < 2:
         return ""
-    L = [_row(*[c for c, _ in COMPARE_COLS]), _row(*["---"] * len(COMPARE_COLS))]
+    L = [_row(*[c for c, _, _ in COMPARE_COLS]), _row(*["---"] * len(COMPARE_COLS))]
     for s in ok:
-        L.append(_row(*[fn(s) for _, fn in COMPARE_COLS]))
-    note = ""
+        L.append(_row(*[fn(s) for _, fn, _ in COMPARE_COLS]))
+    notes = []
+    if sort:
+        notes.append(f"_Sorted by {SORT_KEYS[sort]}. Sorting is a view of the data, not a ranking of investments._")
+    failed = [s.get("input") for s in snaps if s.get("error")]
+    if failed:
+        notes.append(f"_No data: {', '.join(failed)}._")
     if len({s["market"] for s in ok}) > 1:
-        note = ("\n_BIST and US multiples are not directly comparable (inflation, rates, currency); "
-                "compare each stock with its own sector median._\n")
-    return "## Comparison\n\n" + "\n".join(L) + "\n" + note
+        notes.append("_BIST and US multiples are not directly comparable (inflation, rates, currency); "
+                     "compare each stock with its own sector median._")
+    return f"## {title}\n\n" + "\n".join(L) + "\n\n" + "\n".join(notes) + "\n"
 
 
-def markdown(snaps, lang="en"):
-    parts = [compare(snaps)] + [card(s, lang) for s in snaps]
+def changes_block(ch):
+    if not ch:
+        return []
+    if ch.get("status", "").startswith("no earlier"):
+        return [f"_Changes: no earlier record saved yet ({ch.get('hint')})._\n"]
+    L = [f"**Changes since {ch.get('since')}**" + (f" ({ch['status']})" if ch.get("status") != "ok" else "") + "\n"]
+    if ch.get("metrics"):
+        L += [_row("Metric", "Before", "Now", "Change"), _row("---", "---", "---", "---")]
+        for m in ch["metrics"]:
+            chg = f(m["change"]) + (f" ({f(m['change_pct'], '%')})" if m.get("change_pct") is not None else "")
+            if m["metric"] == "Market cap":
+                L.append(_row(m["metric"], big(m["before"]), big(m["now"]),
+                              f"{f(m['change_pct'], '%')}" if m.get("change_pct") is not None else ""))
+            else:
+                L.append(_row(m["metric"], f(m["before"]), f(m["now"]), chg))
+        L.append("")
+    for k, label in (("score_rules_added", "Score rules now met"), ("score_rules_removed", "Score rules no longer met")):
+        if ch.get(k):
+            L.append(f"- {label}: " + "; ".join(ch[k]))
+    for k, label in (("new_fiscal_year", "New annual statements"), ("new_quarter", "New quarter"),
+                     ("new_dividend", "New cash dividend")):
+        if ch.get(k):
+            L.append(f"- {label}: {ch[k]['before'] or 'none'} → {ch[k]['now']}")
+    for x in (ch.get("new_disclosures") or [])[:5]:
+        L.append(f"- New filing {x['date']}: [{x['title']}]({x['url']})")
+    L.append("")
+    return L
+
+
+def markdown(snaps, lang="en", sort=None, cards=True):
+    parts = [compare(snaps, sort)] + ([card(s, lang) for s in snaps] if cards else [])
+    if not cards:
+        dis = next((s["disclaimer"] for s in snaps if s.get("disclaimer")), None)
+        if dis:
+            parts.append(f"_{dis.get(lang, dis['en'])}_\n")
     return "\n".join(p for p in parts if p)
 
 
-def to_csv(snaps):
+def to_csv(snaps, sort=None):
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow([c for c, _ in COMPARE_COLS] + ["Company", "Currency", "Fetched at", "Error"])
+    w.writerow([c for c, _, _ in COMPARE_COLS] + ["Company", "Currency", "Fetched at", "Error"])
+    for s in sort_snaps(snaps, sort):
+        w.writerow([fn(s) for _, fn, _ in COMPARE_COLS] + [s.get("company"), s.get("currency"), s.get("fetched_at"), ""])
     for s in snaps:
         if s.get("error"):
             w.writerow([s.get("input")] + [""] * (len(COMPARE_COLS) - 1) + ["", "", s.get("fetched_at"), s["error"]])
-        else:
-            w.writerow([fn(s) for _, fn in COMPARE_COLS] + [s.get("company"), s.get("currency"), s.get("fetched_at"), ""])
     return buf.getvalue()
 
 
-def to_html(snaps, lang="en"):
-    """Self-contained HTML page: the Markdown cards rendered with a tiny converter."""
-    md = markdown(snaps, lang)
-    out, in_table = [], False
+
+
+
+def md_to_html(md):
+    """Tiny Markdown subset -> HTML (headings, tables, lists, paragraphs, links, italics)."""
+    out, in_table, in_list = [], False, False
     for line in md.splitlines():
         if line.startswith("| ") and set(line.replace("|", "").strip()) <= {"-", " "}:
             continue
+        if in_list and not line.startswith("- "):
+            out.append("</ul>")
+            in_list = False
         if line.startswith("| "):
             if not in_table:
-                out.append("<table>")
+                out.append("<div class='tw'><table>")
                 in_table = True
-            cells = [html.escape(c.strip()) for c in line.strip("|").split("|")]
+                cells = [html.escape(c.strip()) for c in line.strip("|").split("|")]
+                out.append("<tr>" + "".join(f"<th>{c}</th>" for c in cells) + "</tr>")
+                continue
+            cells = [_inline(html.escape(c.strip())) for c in line.strip("|").split("|")]
             out.append("<tr>" + "".join(f"<td>{c}</td>" for c in cells) + "</tr>")
             continue
         if in_table:
-            out.append("</table>")
+            out.append("</table></div>")
             in_table = False
         esc = html.escape(line)
         if line.startswith("## "):
@@ -247,20 +323,60 @@ def to_html(snaps, lang="en"):
         elif line.startswith("### "):
             out.append(f"<h3>{esc[4:]}</h3>")
         elif line.startswith("- "):
-            out.append(f"<li>{_links(esc[2:])}</li>")
+            if not in_list:
+                out.append("<ul>")
+                in_list = True
+            out.append(f"<li>{_inline(esc[2:])}</li>")
         elif line.strip():
-            out.append(f"<p>{_links(esc)}</p>")
+            out.append(f"<p>{_inline(esc)}</p>")
     if in_table:
-        out.append("</table>")
-    body = "\n".join(out).replace("**", "")
-    return ("<!DOCTYPE html><html><head><meta charset='utf-8'><title>Stock snapshot</title>"
-            "<style>body{font:15px/1.5 system-ui,sans-serif;max-width:960px;margin:2rem auto;padding:0 1rem;color:#1a1a1a}"
-            "table{border-collapse:collapse;margin:.5rem 0 1rem}td{border:1px solid #ddd;padding:4px 8px}"
-            "tr:first-child td{font-weight:600;background:#f5f5f5}h2{margin-top:2.5rem;border-top:1px solid #ddd;padding-top:1rem}"
-            "li{list-style:none}</style></head><body>" + body + "</body></html>")
+        out.append("</table></div>")
+    if in_list:
+        out.append("</ul>")
+    return "\n".join(out)
+
+
+def _inline(text):
+    import re
+    text = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
+    text = re.sub(r"(?<![\w])_(.+?)_(?![\w])", r"<em>\1</em>", text)
+    return _links(text)
+
+
+def to_html(snaps, lang="en", sort=None, cards=True):
+    """Standalone HTML report: comparison table, then per stock its charts and data tables."""
+    from . import charts
+    parts = []
+    cmp = compare(snaps, sort)
+    if cmp:
+        parts.append(md_to_html(cmp))
+    if cards:
+        for s in snaps:
+            md = card(s, lang)
+            marker = "**Price & valuation**"
+            if marker in md and not s.get("error"):
+                head, rest = md.split(marker, 1)
+                parts.append("<section>" + md_to_html(head) + charts.for_snapshot(s) + md_to_html(marker + rest) + "</section>")
+            else:
+                parts.append("<section>" + md_to_html(md) + "</section>")
+    else:
+        dis = next((s["disclaimer"] for s in snaps if s.get("disclaimer")), None)
+        if dis:
+            parts.append(f"<p><em>{html.escape(dis.get(lang, dis['en']))}</em></p>")
+    title = "Stock snapshot: " + ", ".join(s.get("ticker") or s.get("input") for s in snaps[:6]) + ("…" if len(snaps) > 6 else "")
+    return ("<!DOCTYPE html><html lang='" + lang + "'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            f"<title>{html.escape(title)}</title><style>" + charts.STYLE +
+            "body{font:15px/1.55 system-ui,sans-serif;max-width:1100px;margin:2rem auto;padding:0 1rem}"
+            ".tw{overflow-x:auto}table{border-collapse:collapse;margin:.5rem 0 1rem;font-variant-numeric:tabular-nums}"
+            "td,th{border-bottom:1px solid var(--grid);padding:4px 10px;text-align:right;white-space:nowrap}"
+            "td:first-child,th:first-child{text-align:left}th{font-weight:600;color:var(--muted)}"
+            "section{border-top:1px solid var(--grid);margin-top:2.5rem;padding-top:.5rem}"
+            "ul{padding-left:1.1rem}em{color:var(--muted)}"
+            "</style></head><body>" + "\n".join(parts) + "</body></html>")
 
 
 def _links(text):
     import re
-    return re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"<a href='\2'>\1</a>",
-                  re.sub(r"(?<![\('])(https?://[^\s<]+)", r"<a href='\1'>\1</a>", text))
+    text = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"<a href='\2'>\1</a>", text)
+    return re.sub(r"(?<![\('>])(https?://[^\s<]+)", r"<a href='\1'>\1</a>", text)

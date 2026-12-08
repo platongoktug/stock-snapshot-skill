@@ -12,8 +12,10 @@ continues with the others.
 | Yahoo Finance | BIST (`.IS`), US | `GET query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=1y` | 1-year adjusted daily closes → return, 52-week range, volatility, max drawdown | unofficial; the chart endpoint needs no cookie/crumb |
 | İş Yatırım | BIST | `GET …/Common/Data.aspx/MaliTablo` | annual balance sheet, income statement, cash flow (last 4 years) | unofficial; data originates from KAP filings |
 | İş Yatırım | BIST | `POST …/CompanyInfoAjax.aspx/GetSermayeArttirimlari` | cash dividend history | unofficial |
+| İş Yatırım | BIST | same `MaliTablo` endpoint with periods 3/6/9/12 | quarterly statements (year-to-date; single quarters derived by subtraction) | unofficial |
+| Borsa İstanbul | BIST | `GET www.borsaistanbul.com/datum/hisse_endeks_ds.csv` | index constituents (XU030, XU100, sector indices …) | official public file |
 | KAP | BIST | `kap.org.tr/tr/bist-sirketler`, `/tr/bildirim-sorgu-sonuc`, `/tr/api/expected-disclosure-inquiry/company` | recent disclosures, expected report dates | public pages |
-| SEC EDGAR | US | `www.sec.gov/files/company_tickers.json`, `data.sec.gov/api/xbrl/companyfacts/CIK##########.json`, `data.sec.gov/submissions/CIK##########.json` | audited annual figures (10-K / 20-F / 40-F), dividends per share, recent filings | official; send a User-Agent with contact email (`SEC_USER_AGENT`), max 10 requests/s |
+| SEC EDGAR | US | `www.sec.gov/files/company_tickers.json`, `data.sec.gov/api/xbrl/companyfacts/CIK##########.json`, `data.sec.gov/submissions/CIK##########.json` | audited annual figures (10-K / 20-F / 40-F), quarterly figures (10-Q; Q4 = year minus three quarters), dividends per share, recent filings | official; send a User-Agent with contact email (`SEC_USER_AGENT`), max 10 requests/s |
 
 ## Used with an optional free key
 
@@ -29,7 +31,11 @@ continues with the others.
   4 = cash flow). The label actually used is returned in `financials.matched_labels`.
   Financial debt = short-term + long-term "Finansal Borçlar" rows. Banks (UFRS group) use a
   different layout; leverage and liquidity ratios are omitted for them.
-- **SEC EDGAR:** the first available XBRL concept per item (see `scripts/snaplib/sources/sec.py`),
+- **Quarters:** BIST and US cash-flow items are reported year-to-date, so single quarters are
+  derived by subtracting the previous year-to-date figure. Under TMS 29 each Turkish report is
+  in the purchasing power of its own date, so derived BIST quarters are approximate.
+- **SEC EDGAR:** for each fiscal year the first available XBRL concept per item (companies switch
+  concepts over time, e.g. Revenues → RevenueFromContractWithCustomer…) (see `scripts/snaplib/sources/sec.py`),
   annual filings only, full-year periods only, latest filing wins. Debt is assembled from
   several concepts and labelled "approximate".
 

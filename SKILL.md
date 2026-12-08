@@ -1,6 +1,6 @@
 ---
 name: stock-snapshot-bist-us
-description: Multi-source educational snapshot of Borsa Istanbul (BIST) and US stocks (NYSE, NASDAQ, AMEX). Type a ticker and get live multiples vs sector medians, 1-year price behaviour, official annual statements (İş Yatırım/KAP for BIST, SEC EDGAR for US), leverage, cash flow, growth, dividends, recent filings and a transparent rule-based score, each with its source. The agent then explains only what that data shows. Use when the user asks to analyze, compare or summarize stocks by ticker (THYAO, ASELS, AAPL, MSFT...). Never gives investment advice.
+description: Multi-source educational snapshot of Borsa Istanbul (BIST) and US stocks (NYSE, NASDAQ, AMEX). Type a ticker and get live multiples vs sector medians, 1-year price behaviour, annual and quarterly statements (İş Yatırım/KAP for BIST, SEC EDGAR for US), leverage, cash flow, growth, dividends, recent filings and a transparent rule-based score, each with its source. Also screens watchlists and BIST indices, tracks changes over time and builds an HTML report with charts. Use when the user asks to analyze, compare, screen or follow stocks by ticker (THYAO, ASELS, AAPL, MSFT...). Never gives investment advice.
 ---
 
 # Stock Snapshot: BIST + US
@@ -34,8 +34,21 @@ Type one or more tickers, get one card per stock built from several public sourc
    python3 scripts/snapshot.py BIST:THYAO NASDAQ:AAPL
    ```
    For a ready-made readable card add `--format md --lang tr|en`. To save a file the user
-   asked for: `--format html --out report.html` or `--format csv --out report.csv`.
+   asked for: `--format html --out report.html` (charts: weekly price, annual and quarterly
+   revenue/net income) or `--format csv --out report.csv`.
    `--only quote,history` skips the slower sections.
+
+   Other modes (use only when the user asks for them):
+   - **Watchlist:** `--watchlist list.txt` (tickers one per line or comma-separated, `#` comments).
+   - **Index screen (BIST):** `--index XU030` (aliases BIST30, BIST50, BIST100; any Borsa
+     Istanbul index code such as XBANK). More than 10 stocks → one table with quote and price
+     columns only; add `--full` for statements (slow). `--sort pe|pb|roe|margin|de|return|volatility|score|mcap|ticker`.
+     Say that sorting is a view of the data, not a ranking of investments.
+   - **Tracking:** `--track` saves a compact record of this run (files under
+     `~/.stock-snapshot/history`, or `STOCK_SNAPSHOT_HOME`, or `--history-dir`).
+     `--changes 7` adds what changed versus the newest record at least 7 days old
+     (prices, multiples, score rules met or no longer met, new filings, new quarter or year,
+     new dividend). Only save history when the user asked to follow a stock over time.
 3. **Check `sources_status`.** If a source failed, say which one and that its section is
    missing. Never fill a missing section from memory. An item with `error` has no data.
 4. **Answer** in the user's language with the template below.
@@ -45,10 +58,12 @@ Type one or more tickers, get one card per stock built from several public sourc
 > **Before you read:** Educational summary built only from the listed sources at the fetch
 > time shown. Not investment advice; it does not say whether to buy, sell or hold.
 
-1. **Data cards** – show the `--format md` output (or the same tables yourself).
+1. **Data cards** – show the `--format md` output (or the same tables yourself). If a
+   `changes` section exists, put it first and describe only what changed, without
+   reading intent or direction into it.
 2. **What the data shows** – 4 to 8 observations across the sections that have data
    (valuation vs sector, profitability, leverage and liquidity, cash flow, growth, price
-   behaviour, dividends). Write each as:
+   behaviour, dividends, quarterly trend and TTM). Write each as:
    - *Observation:* number + comparison + source (e.g. "Debt/equity 0.30 (İş Yatırım, FY2025)").
    - *What it can mean:* one neutral, hedged sentence.
    - *What it cannot tell:* the limit of that number.
@@ -73,6 +88,8 @@ Type one or more tickers, get one card per stock built from several public sourc
 - **Never change the score**, the risk level or any number.
 - **Inflation (BIST):** nominal TRY growth mostly reflects inflation (TMS 29). Use
   `real_revenue_growth_pct` when present; otherwise say real growth could not be computed.
+  BIST quarters are derived from year-to-date reports by subtraction; repeat the
+  `quarterly.note` when you use quarterly or TTM figures.
 - **Banks:** EV/EBITDA, debt/equity and current ratio are omitted; say so.
 - **Cross-market:** BIST and US multiples are not directly comparable; compare each with its
   own sector median.
@@ -87,15 +104,16 @@ Network calls (all public, read-only; only ticker, sector and company identifier
 |---|---|---|
 | TradingView screener | live multiples, RSI, SMAs, sector medians | unofficial, no key |
 | Yahoo Finance chart | 1-year price history (return, range, volatility, drawdown) | unofficial, no key |
-| İş Yatırım | BIST annual statements, cash dividends | unofficial, no key |
+| İş Yatırım | BIST annual and quarterly statements, cash dividends | unofficial, no key |
 | KAP (kap.org.tr) | BIST recent disclosures, expected report calendar | public pages, no key |
-| SEC EDGAR | US audited annual figures, dividends per share, recent filings | official, no key |
+| SEC EDGAR | US audited annual and quarterly figures, dividends per share, recent filings | official, no key |
+| Borsa İstanbul (borsaistanbul.com) | index constituents for `--index` | official public file, no key |
 | TCMB EVDS | Turkish CPI, USD/TRY | official, optional free key |
 | FRED | US fed funds rate, CPI | official, optional free key |
 
 - Responses are cached for 15 minutes to 7 days in the system temp folder
-  (`stock-snapshot-cache`); disable with `--no-cache`. No other files are written unless
-  `--out` is given. API keys are sent only to their own service (EVDS key in a header) and
+  (`stock-snapshot-cache`); disable with `--no-cache`. Other files are written only with
+  `--out` (the report) or `--track` (history records, see above). API keys are sent only to their own service (EVDS key in a header) and
   are never written to the cache or the output.
 - Unofficial endpoints can change or rate-limit at any time; the script then reports the
   failure and continues with the other sources.
@@ -103,6 +121,7 @@ Network calls (all public, read-only; only ticker, sector and company identifier
 
 ## Files
 
-- `scripts/snapshot.py` – CLI. `scripts/snaplib/` – sources, ratios, scoring, rendering.
+- `scripts/snapshot.py` – CLI. `scripts/snaplib/` – sources, ratios, quarterly maths,
+  scoring, history, charts and rendering.
 - `reference/scoring.md` – every scoring rule. `reference/sources.md` – every source.
 - `tests/test_snapshot.py` – offline tests (`python3 -m unittest discover -s tests`).

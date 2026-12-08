@@ -15,12 +15,37 @@ SECTOR_COLUMNS = ["name", "price_earnings_ttm", "price_book_fq",
                   "return_on_equity_fq", "net_margin_ttm"]
 
 
+# In-run memo: rows prefetched in one batch call, and sector medians per sector.
+_ROWS, _SECTORS = {}, {}
+
+
+def reset():
+    _ROWS.clear()
+    _SECTORS.clear()
+
+
+def prefetch(market, syms):
+    """Fetch many BIST rows in one call (screens and watchlists). US needs the exchange
+    per ticker, so only BIST is batched."""
+    if market != "bist" or not syms:
+        return
+    for i in range(0, len(syms), 200):
+        chunk = syms[i:i + 200]
+        data = _scan(market, {"symbols": {"tickers": [f"BIST:{s}" for s in chunk], "query": {"types": []}},
+                              "columns": COLUMNS})
+        for r in data.get("data") or []:
+            sym = (r.get("s") or ":").split(":")[1]
+            _ROWS[(market, sym)] = (r["d"], "BIST")
+
+
 def _scan(market, body):
     return http.post_json(f"https://scanner.tradingview.com/{SCANNER[market]}/scan", body,
                           ttl=http.TTL_QUOTE)
 
 
 def _row(market, exchange, sym):
+    if (market, sym) in _ROWS and not exchange:
+        return _ROWS[(market, sym)]
     if market == "bist" or exchange:
         ex = "BIST" if market == "bist" else exchange
         data = _scan(market, {"symbols": {"tickers": [f"{ex}:{sym}"], "query": {"types": []}},
@@ -57,6 +82,9 @@ def fetch(market, exchange, sym):
             "url": f"https://www.tradingview.com/symbols/{exchange}-{d[0]}/",
         },
     }
+    if d[2] and (market, d[2]) in _SECTORS:
+        out["sector_stats"] = dict(_SECTORS[(market, d[2])])
+        return out
     rows = []
     if d[2]:
         sec = _scan(market, {
@@ -75,4 +103,6 @@ def fetch(market, exchange, sym):
         "scope": "largest 500 by market cap" if market == "us" else "all listed in sector",
         "source": NAME,
     }
+    if d[2]:
+        _SECTORS[(market, d[2])] = dict(out["sector_stats"])
     return out
