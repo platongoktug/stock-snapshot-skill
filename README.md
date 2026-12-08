@@ -13,15 +13,21 @@ point-and-click page in your browser, from the command line, or as an agent skil
 
 Requires Python 3.8+ and nothing else (standard library only, no API key).
 
-- **Windows:** double-click `start.bat`
+- **Windows:** double-click `install-windows.bat` once. It adds a **Hisse Özeti** shortcut to
+  the Desktop and the Start Menu; from then on one click opens the app. (`start.bat` also works.)
 - **macOS:** double-click `start.command` (first time: right-click → Open)
 - **Linux:** `sh start.sh`
 
-A local page opens in your browser (it runs only on your computer, on `127.0.0.1`). Pick
-**Stocks**, **Index screen** or **Watchlist**, press **Build report**, and save the report as
-HTML if you like. Close the window to stop it.
+The app opens in its own window (Edge or Chrome app mode, otherwise your browser), runs only on
+your computer (`127.0.0.1`) and stops by itself when you close the window. Pick **Stocks**,
+**Index screen** or **Watchlist**, press **Build report**, and save the report as HTML if you
+like. The interface and the report are in Turkish or English.
 
 ## What a report contains
+
+- **Fundamentals score box:** the rule-based score in plain words (Strong / Moderate / Weak)
+  with four groups: profitability, valuation, versus sector, balance sheet & cash. It describes
+  the data; it does not say whether to buy, sell or hold.
 
 - **Price & valuation:** P/E, P/B, EV/EBITDA, ROE, net margin vs sector medians (TradingView)
 - **Price behaviour:** 1-year return, 52-week range, volatility, max drawdown (Yahoo Finance)

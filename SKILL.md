@@ -33,7 +33,8 @@ Type one or more tickers, get one card per stock built from several public sourc
    python3 scripts/snapshot.py --market us AAPL MSFT
    python3 scripts/snapshot.py BIST:THYAO NASDAQ:AAPL
    ```
-   For a ready-made readable card add `--format md --lang tr|en`. To save a file the user
+   For a ready-made readable card add `--format md --lang tr|en` (`tr` gives a fully Turkish
+   report with Turkish number format). To save a file the user
    asked for: `--format html --out report.html` (charts: weekly price, annual and quarterly
    revenue/net income) or `--format csv --out report.csv`.
    `--only quote,history` skips the slower sections.
@@ -69,8 +70,10 @@ Type one or more tickers, get one card per stock built from several public sourc
    - *What it cannot tell:* the limit of that number.
 3. **Recent filings** – list titles and dates only. Do not summarize or interpret their
    content unless the user opens one and asks; never guess what a filing says.
-4. **Rule-based score** – value, risk level and the `contributions` list. Say it comes from
-   fixed rules (`reference/scoring.md`), not from you, and is not a rating.
+4. **Rule-based score** – value, `score.summary` (band and the four groups: profitability,
+   valuation, versus sector, balance sheet & cash) and the `contributions` list. Say it comes
+   from fixed rules (`reference/scoring.md`), not from you, that the bands describe the data
+   and are not a rating, and that it does not say whether to buy, sell or hold.
 5. **Not covered** – `not_covered`, failed sources and `data_limits`.
 6. **Closing line** – `disclaimer.tr` or `disclaimer.en`, matching the user's language.
 

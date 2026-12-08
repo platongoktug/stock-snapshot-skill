@@ -2,6 +2,7 @@
 """Point-and-click front end: a small local web page for the stock snapshot.
 
     python3 app.py            # opens http://127.0.0.1:<port>/ in your browser
+    python3 app.py --window   # own app window (Edge/Chrome app mode); stops when it is closed
     python3 app.py --port 8765 --no-browser
 
 Runs only on this computer (bound to 127.0.0.1). Close the window (or press Ctrl+C)
@@ -12,8 +13,12 @@ import html
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import threading
+import time
+import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -21,6 +26,45 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from snaplib import __version__, history, render, runner  # noqa: E402
+
+APP_ID = "stock-snapshot"
+ICON = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "icon.png")
+ICON_LINK = '<link rel="icon" href="/icon.png">'
+PORTS = list(range(8765, 8785))
+IDLE_SECONDS = 25  # window mode: stop this long after the last open page went away
+
+
+class Activity:
+    """Heartbeats from open pages and requests in progress, for the window-mode auto stop."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.last_ping = None
+        self.busy = 0
+
+    def ping(self):
+        with self.lock:
+            self.last_ping = time.monotonic()
+
+    def start(self):
+        with self.lock:
+            self.busy += 1
+
+    def end(self):
+        with self.lock:
+            self.busy -= 1
+            self.last_ping = time.monotonic()
+
+    def idle_for(self):
+        with self.lock:
+            if self.busy or self.last_ping is None:
+                return 0
+            return time.monotonic() - self.last_ping
+
+
+ACTIVITY = Activity()
+HEARTBEAT_JS = ("<script>(function(){function p(){fetch('/ping',{method:'POST',keepalive:true}).catch(function(){})}"
+                "p();setInterval(p,5000);})();</script>")
 
 TICKER_RE = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,11}(:[A-Z0-9.\-]{1,12})?$")
 RUN_LOCK = threading.Lock()
@@ -146,7 +190,7 @@ def form_page(lang="tr", values=None, error=None):
     chk = lambda name: " checked" if v.get(name) else ""
     err_html = f'<div class="err"><strong>{e(t["err"])}:</strong> {e(error)}</div>' if error else ""
     return f"""<!DOCTYPE html><html lang="{lang}"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(t['title'])}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{e(t['title'])}</title>{ICON_LINK}
 <style>{STYLE}</style></head><body><main>
 <h1>{e(t['title'])}</h1><p class="sub">{e(t['sub'])}</p>
 <form class="card" method="post" action="/report?lang={lang}" id="f">
@@ -194,22 +238,20 @@ function pick(m){{document.getElementById('m-'+m).checked=true}}
 document.getElementById('f').addEventListener('submit',function(){{
  var b=document.getElementById('go'),m=document.querySelector('input[name=mode]:checked').value;
  b.disabled=true;b.textContent=m==='stock'?{js(t['busy'])}:{js(t['busy_long'])};}});
-function quitApp(){{fetch('/quit',{{method:'POST'}}).finally(function(){{document.body.innerHTML='<main><p>'+{js(t['bye'])}+'</p></main>'}})}}
+function quitApp(){{fetch('/quit',{{method:'POST'}}).finally(function(){{document.body.innerHTML='<main><p>'+{js(t['bye'])}+'</p></main>';setTimeout(function(){{window.close()}},300)}})}}
 window.addEventListener('pageshow',function(){{var b=document.getElementById('go');b.disabled=false;b.textContent={js(t['go'])}}});
-</script></body></html>"""
+</script>{HEARTBEAT_JS}</body></html>"""
 
 
 def report_page(snaps, p, lang, sort):
     t = tr(lang)
-    page = render.to_html(snaps, lang, sort=sort, cards=runner.show_cards(p, snaps))
-    title = runner.title_for(p, snaps)
-    if title:
-        page = page.replace("<h2>Comparison</h2>", f"<h2>{html.escape(title)}</h2>", 1)
+    page = render.to_html(snaps, lang, sort=sort, cards=runner.show_cards(p, snaps),
+                          title=runner.title_for(p, snaps))
     notes = "".join(f"<p><em>{html.escape(n)}</em></p>" for n in p.notes)
     bar = (f'<div class="bar"><a href="/?lang={lang}">{html.escape(t["back"])}</a>'
            f'<button onclick="saveReport()">{html.escape(t["save"])}</button></div>'
            "<style>.bar{position:sticky;top:0;z-index:5;display:flex;justify-content:space-between;"
-           "align-items:center;background:var(--bg);border-bottom:1px solid var(--grid);padding:10px 0;"
+           "align-items:center;background:var(--bg2);border-bottom:1px solid var(--grid);padding:10px 0;"
            "margin-bottom:8px}.bar a{color:var(--ink);text-decoration:none;font-weight:500}"
            ".bar button{font:inherit;background:transparent;color:var(--ink);border:1px solid var(--grid);"
            "padding:6px 12px;border-radius:8px;cursor:pointer}</style>")
@@ -218,7 +260,8 @@ def report_page(snaps, p, lang, sort):
               "var blob=new Blob(['<!DOCTYPE html>'+c.outerHTML],{type:'text/html'});var a=document.createElement('a');"
               "a.href=URL.createObjectURL(blob);a.download='stock-snapshot-'+new Date().toISOString().slice(0,10)+'.html';"
               "a.click();}</script>")
-    return page.replace("<body>", "<body>" + bar + notes, 1).replace("</body>", script + "</body>", 1)
+    page = page.replace("</head>", ICON_LINK + "</head>", 1)
+    return page.replace("<body>", "<body>" + bar + notes, 1).replace("</body>", script + HEARTBEAT_JS + "</body>", 1)
 
 
 def collect(form):
@@ -293,13 +336,28 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/":
             return self._send(form_page(lang if lang in T else "tr"))
         if u.path == "/health":
-            return self._send("ok", 200, "text/plain")
+            return self._send(APP_ID, 200, "text/plain")
+        if u.path in ("/icon.png", "/favicon.ico"):
+            try:
+                with open(ICON, "rb") as fh:
+                    data = fh.read()
+            except OSError:
+                return self._send("Not found", 404, "text/plain")
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         return self._send("Not found", 404, "text/plain")
 
     def do_POST(self):
         if not self._local():
             return self._send("Forbidden", 403, "text/plain")
         u = urlparse(self.path)
+        if u.path == "/ping":
+            ACTIVITY.ping()
+            return self._send("", 204, "text/plain")
         if u.path == "/quit":
             self._send("bye", 200, "text/plain")
             threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -317,16 +375,93 @@ class Handler(BaseHTTPRequestHandler):
             msg, values = (e.args + ({},))[:2] if len(e.args) > 1 else (str(e), {})
             text = t["empty"] if msg == "empty" else (f"{t['bad']}: {msg[4:]}" if str(msg).startswith("bad:") else str(msg))
             return self._send(form_page(lang, values, text), 400)
-        print(f"  {len(p.tickers)} stock(s): {', '.join(p.tickers[:8])}{' …' if len(p.tickers) > 8 else ''}", flush=True)
-        with RUN_LOCK:
-            snaps = runner.run(p, values["market"], track=values["track"],
-                               changes=values["days"] if values["track"] else None)
-        return self._send(report_page(snaps, p, lang, values["sort"] or None))
+        log(f"  {len(p.tickers)} stock(s): {', '.join(p.tickers[:8])}{' …' if len(p.tickers) > 8 else ''}")
+        ACTIVITY.start()
+        try:
+            with RUN_LOCK:
+                snaps = runner.run(p, values["market"], track=values["track"],
+                                   changes=values["days"] if values["track"] else None)
+            return self._send(report_page(snaps, p, lang, values["sort"] or None))
+        finally:
+            ACTIVITY.end()
 
 
-def serve(port=0, open_browser=True):
+def log(msg):
+    """Print when there is a console (pythonw has none)."""
+    try:
+        if sys.stdout:
+            print(msg, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
+def running_instance():
+    """URL of an app already running on this computer, if any."""
+    for port in PORTS:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=0.4) as r:
+                if r.read().decode("utf-8", "replace").strip() == APP_ID:
+                    return f"http://127.0.0.1:{port}/"
+        except OSError:
+            continue
+    return None
+
+
+def find_app_browser():
+    """Edge or Chrome, which can open a page as a standalone app window (--app)."""
+    names = ["msedge", "chrome", "google-chrome", "google-chrome-stable", "chromium", "chromium-browser",
+             "microsoft-edge", "microsoft-edge-stable", "brave-browser"]
+    for n in names:
+        p = shutil.which(n)
+        if p:
+            return p
+    candidates = []
+    if sys.platform == "win32":
+        for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"),
+                     os.environ.get("LOCALAPPDATA")):
+            if base:
+                candidates += [os.path.join(base, "Microsoft", "Edge", "Application", "msedge.exe"),
+                               os.path.join(base, "Google", "Chrome", "Application", "chrome.exe")]
+    elif sys.platform == "darwin":
+        candidates += ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+                       "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"]
+    return next((c for c in candidates if os.path.isfile(c)), None)
+
+
+def open_window(url):
+    """Open the page as an app window when Edge/Chrome is available, else in the browser."""
+    exe = find_app_browser()
+    if exe:
+        profile = os.path.join(os.path.dirname(history.default_dir()), "window-profile")
+        args = [exe, f"--app={url}", "--window-size=1240,920", f"--user-data-dir={profile}",
+                "--no-first-run", "--no-default-browser-check", "--disable-features=Translate"]
+        try:
+            flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+            return "window"
+        except OSError:
+            pass
+    webbrowser.open(url)
+    return "browser"
+
+
+def _watchdog(srv):
+    while True:
+        time.sleep(3)
+        if ACTIVITY.idle_for() > IDLE_SECONDS:
+            log("No open window; stopping.")
+            srv.shutdown()
+            return
+
+
+def serve(port=0, open_browser=True, window=False):
+    if window or open_browser:
+        existing = running_instance()
+        if existing:  # single instance: just show the running one
+            open_window(existing) if window else webbrowser.open(existing)
+            return existing
     srv = None
-    for candidate in ([port] if port else list(range(8765, 8785)) + [0]):
+    for candidate in ([port] if port else PORTS + [0]):
         try:
             srv = ThreadingHTTPServer(("127.0.0.1", candidate), Handler)
             break
@@ -335,9 +470,12 @@ def serve(port=0, open_browser=True):
     if srv is None:
         raise SystemExit("could not open a local port")
     url = f"http://127.0.0.1:{srv.server_address[1]}/"
-    print(f"Stock Snapshot {__version__} is running at {url}")
-    print("Close this window (or press Ctrl+C) to stop it.  /  Durdurmak için bu pencereyi kapat.", flush=True)
-    if open_browser:
+    log(f"Stock Snapshot {__version__} is running at {url}")
+    log("Close this window (or press Ctrl+C) to stop it.  /  Durdurmak için bu pencereyi kapat.")
+    if window:
+        threading.Timer(0.4, lambda: open_window(url)).start()
+        threading.Thread(target=_watchdog, args=(srv,), daemon=True).start()
+    elif open_browser:
         threading.Timer(0.6, lambda: webbrowser.open(url)).start()
     try:
         srv.serve_forever()
@@ -352,8 +490,10 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="Local point-and-click page for the stock snapshot")
     ap.add_argument("--port", type=int, default=0)
     ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--window", action="store_true",
+                    help="open as an app window and stop automatically when it is closed")
     a = ap.parse_args(argv)
-    serve(a.port, not a.no_browser)
+    serve(a.port, not a.no_browser, a.window)
 
 
 if __name__ == "__main__":

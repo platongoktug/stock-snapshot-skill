@@ -84,6 +84,29 @@ The snapshot is never a full analysis, so a penalty always applies.
 - **Price behaviour** (return, RSI, averages, drawdown). It describes the past only.
 - **Dividends.** A yield alone says nothing about whether it can be sustained.
 
+## Plain-language summary (the "Fundamentals score" box)
+
+The report opens with the same score in plain words. Nothing new is calculated: the rules
+above are only grouped, so every point can still be traced in the breakdown.
+
+| Overall score | Band |
+|---|---|
+| ≥ 75 | Strong |
+| 50–74 | Moderate |
+| 25–49 | Weak |
+| < 25 | Very weak |
+
+| Group | Rules | Range (points) |
+|---|---|---|
+| Profitability | ROE, net margin (section 1) | −25 … +25 |
+| Valuation | P/E, P/B, EV/EBITDA thresholds (section 2) | −22 … +25 (banks: −17 … +15, no EV/EBITDA) |
+| Versus sector | sector-relative rules (section 3) | −10 … +10; "not enough data" below 5 peers |
+| Balance sheet & cash | section 4 | −11 … +7; "not enough data" without statements and for banks |
+
+Each group's points are placed on a 0–100 bar inside its range: ≥ 67 Strong, 34–66 Moderate,
+< 34 Weak. The prudence penalty belongs to no group. The bands describe the data with fixed
+rules; they are not ratings or recommendations, and the box says so.
+
 ## Risk level
 
 | Score | Risk level |
@@ -92,4 +115,5 @@ The snapshot is never a full analysis, so a penalty always applies.
 | 25–74 | High |
 | < 25 | Critical |
 
-There is deliberately no "Low" level: public data alone cannot justify it.
+There is deliberately no "Low" level: public data alone cannot justify it. The risk level stays
+in the JSON output for compatibility; the readable report shows the summary bands instead.

@@ -85,8 +85,50 @@ def compute(market, quote, sector, derived, has_statements, is_bank=False):
     raw = 50 + sum(c["points"] for c in contributions)
     score = max(0, min(100, round(raw)))
     risk = "Medium" if score >= 75 else "High" if score >= 25 else "Critical"
+    sector_used = (s.get("peer_count") or 0) >= 5
     return {"value": score, "risk_level": risk, "start": 50, "contributions": contributions,
+            "summary": summary(score, contributions, is_bank, has_statements and not is_bank, sector_used),
             "note": "Fixed rules; not a rating, forecast or recommendation."}
+
+
+# Plain-language summary: the same rules, grouped. Ranges are the lowest and highest
+# points each group can contribute, so a group's position is shown on a 0-100 bar.
+def _category(rule):
+    if "sector median" in rule:
+        return "sector"
+    if rule.startswith(("ROE", "Net margin")):
+        return "profitability"
+    if rule.startswith(("P/E", "P/B", "EV/EBITDA")):
+        return "valuation"
+    if rule.startswith(("Debt/equity", "Current ratio", "Free cash flow")):
+        return "balance"
+    return None  # prudence penalty: applies to everything, shown separately
+
+
+def band(score):
+    return "strong" if score >= 75 else "moderate" if score >= 50 else "weak" if score >= 25 else "very_weak"
+
+
+def summary(score, contributions, is_bank, balance_used, sector_used):
+    ranges = {"profitability": (-25, 25),
+              "valuation": (-17, 15) if is_bank else (-22, 25),
+              "sector": (-10, 10) if sector_used else None,
+              "balance": (-11, 7) if balance_used else None}
+    pts = {k: 0 for k in ranges}
+    for c in contributions:
+        k = _category(c["rule"])
+        if k:
+            pts[k] += c["points"]
+    cats = []
+    for k, rng in ranges.items():
+        if rng is None:
+            cats.append({"key": k, "available": False})
+            continue
+        lo, hi = rng
+        pct = round(max(0.0, min(1.0, (pts[k] - lo) / (hi - lo))) * 100)
+        cats.append({"key": k, "available": True, "points": pts[k], "min": lo, "max": hi, "pct": pct,
+                     "band": "strong" if pct >= 67 else "moderate" if pct >= 34 else "weak"})
+    return {"band": band(score), "categories": cats}
 
 
 def technical_notes(quote, history):

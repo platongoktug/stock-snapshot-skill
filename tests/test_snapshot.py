@@ -399,10 +399,11 @@ class TestEndToEnd(Base):
     def test_renderers(self):
         snaps = [core.build("THYAO"), core.build("NASDAQ:AAPL")]
         md = render.markdown(snaps, "tr")
-        self.assertIn("## Comparison", md)
-        self.assertIn("not directly comparable", md)
+        self.assertIn("## Karşılaştırma", md)
+        self.assertIn("doğrudan karşılaştırılamaz", md)
         self.assertIn("Yatırım tavsiyesi değildir", md)
-        self.assertIn("Rule-based score", md)
+        self.assertIn("Puan dökümü", md)
+        self.assertIn("Temel analiz puanı", md)
         csv_text = render.to_csv(snaps)
         self.assertEqual(len(csv_text.strip().splitlines()), 3)
         page = render.to_html(snaps)
@@ -526,6 +527,47 @@ class TestHistory(Base):
         base, full = history.pick_baseline(recs, 7, now=datetime(2026, 12, 8, tzinfo=tz.utc))
         self.assertFalse(full)
         self.assertEqual(base["fetched_at"], "2026-12-06T00:00:00+00:00")
+
+
+class TestLanguageAndSummary(Base):
+    def test_turkish_numbers_and_labels(self):
+        from snaplib import i18n
+        with i18n.use("tr"):
+            self.assertEqual(render.f(1234.5), "1.234,50")
+            self.assertEqual(render.f(-27.22, "%"), "-%27,22")
+            self.assertEqual(render.big(4.1e11), "410,00 mr")
+            self.assertEqual(i18n.rule("ROE 18.0% >= 10"), "Özsermaye kârlılığı %18,0 >= 10")
+            self.assertEqual(i18n.rule("P/E < 0.8 x sector median"), "F/K < 0,8 x sektör medyanı")
+        self.assertEqual(render.f(1234.5), "1,234.50")  # English outside the block
+        md = render.card(core.build("THYAO"), "tr")
+        for en in ("Price & valuation", "Financial statements", "Derived from statements", "Sources"):
+            self.assertNotIn(en, md)
+
+    def test_summary_groups_add_up(self):
+        s = core.build("THYAO")
+        sc = s["score"]
+        cats = {c["key"]: c for c in sc["summary"]["categories"]}
+        grouped = sum(c["points"] for c in cats.values() if c["available"])
+        prudence = sum(c["points"] for c in sc["contributions"] if c["rule"].startswith("Prudence"))
+        self.assertEqual(50 + grouped + prudence, sc["value"])  # nothing lost in grouping
+        self.assertEqual(sc["summary"]["band"], "strong")
+        self.assertTrue(all(0 <= c["pct"] <= 100 for c in cats.values() if c["available"]))
+
+    def test_summary_bands_and_missing_groups(self):
+        weak = scoring.compute("bist", {"roe_pct": -5, "net_margin_pct": -2, "pe": None, "pb": 5, "ev_ebitda": 20},
+                               {}, {}, has_statements=False)
+        cats = {c["key"]: c for c in weak["summary"]["categories"]}
+        self.assertEqual(weak["summary"]["band"], "very_weak")
+        self.assertEqual(cats["profitability"]["band"], "weak")
+        self.assertFalse(cats["sector"]["available"])    # fewer than 5 peers
+        self.assertFalse(cats["balance"]["available"])   # no statements
+        self.assertEqual(scoring.band(75), "strong")
+        self.assertEqual(scoring.band(74), "moderate")
+
+    def test_html_summary_box(self):
+        page = render.to_html([core.build("THYAO")], "tr")
+        self.assertIn('class="summary strong"', page)
+        self.assertIn("Al, sat veya tut demez", page)
 
 
 class TestCharts(Base):

@@ -6,19 +6,23 @@ an invisible, larger hit area; every chart has a text table elsewhere in the rep
 import html
 import math
 
+from . import i18n
+from .i18n import _
+
 W, H = 640, 220
 PAD_L, PAD_R, PAD_T, PAD_B = 56, 16, 28, 32
 
 
 def compact(v):
     if v is None:
-        return "n/a"
+        return i18n.na()
     a = abs(v)
-    for div, suf in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")):
+    sep = " " if i18n.lang() == "tr" else ""
+    for div, suf in i18n.suffixes():
         if a >= div:
             x = v / div
-            return f"{x:,.1f}{suf}" if abs(x) < 100 else f"{x:,.0f}{suf}"
-    return f"{v:,.2f}" if a < 100 else f"{v:,.0f}"
+            return f"{i18n.number(x, 1 if abs(x) < 100 else 0)}{sep}{suf}"
+    return i18n.number(v, 2 if a < 100 else 0)
 
 
 def nice_ticks(lo, hi, n=4):
@@ -35,7 +39,7 @@ def nice_ticks(lo, hi, n=4):
 
 def axis_label(v):
     if v == int(v) and abs(v) < 1000:
-        return f"{int(v):,}"
+        return str(int(v))
     return compact(v)
 
 
@@ -151,20 +155,20 @@ def for_snapshot(s):
     h = s.get("price_history") or {}
     if h.get("series"):
         out.append(line_chart([(d, v) for d, v in h["series"]],
-                              f"{s['ticker']} weekly close, last 12 months ({h.get('currency') or s.get('currency')})"))
+                              f"{s['ticker']} {_('weekly close, last 12 months')} ({h.get('currency') or s.get('currency')})"))
     fin = s.get("financials") or {}
     it = fin.get("items") or {}
     if fin.get("periods") and (it.get("revenue") or it.get("net_income")):
         labels = list(reversed(fin["periods"]))
-        out.append(bar_chart(labels, [("Revenue", list(reversed(it.get("revenue") or []))),
-                                      ("Net income", list(reversed(it.get("net_income") or [])))],
-                             f"Annual revenue and net income ({fin.get('unit')})"))
+        out.append(bar_chart(labels, [(_("Revenue"), list(reversed(it.get("revenue") or []))),
+                                      (_("Net income"), list(reversed(it.get("net_income") or [])))],
+                             f"{_('Annual revenue and net income')} ({fin.get('unit')})"))
     qt = s.get("quarterly") or {}
     qi = qt.get("items") or {}
     if qt.get("periods") and (qi.get("revenue") or qi.get("net_income")):
         labels = [p[2:] if p[:2] == "20" and "Q" in p else p[2:7] for p in reversed(qt["periods"])]
-        out.append(bar_chart(labels, [("Revenue", list(reversed(qi.get("revenue") or []))),
-                                      ("Net income", list(reversed(qi.get("net_income") or [])))],
-                             f"Quarterly revenue and net income ({s.get('currency')})"))
+        out.append(bar_chart(labels, [(_("Revenue"), list(reversed(qi.get("revenue") or []))),
+                                      (_("Net income"), list(reversed(qi.get("net_income") or [])))],
+                             f"{_('Quarterly revenue and net income')} ({s.get('currency')})"))
     out = [c for c in out if c]
     return f'<div class="charts">{"".join(out)}</div>' if out else ""

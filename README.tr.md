@@ -13,15 +13,20 @@ Tarayıcıda tıklayarak, komut satırından ya da bir yapay zekâ ajanının sk
 
 Python 3.8+ yeterli; başka kurulum veya API anahtarı gerekmez.
 
-- **Windows:** `start.bat` dosyasına çift tıkla
+- **Windows:** `install-windows.bat` dosyasına bir kez çift tıkla. Masaüstüne ve Başlat menüsüne
+  **Hisse Özeti** kısayolu ekler; sonrasında tek tıkla açılır. (`start.bat` de çalışır.)
 - **macOS:** `start.command` dosyasına çift tıkla (ilk sefer: sağ tık → Aç)
 - **Linux:** `sh start.sh`
 
-Tarayıcında bir sayfa açılır (yalnızca senin bilgisayarında, `127.0.0.1` üzerinde çalışır).
+Uygulama kendi penceresinde açılır (Edge veya Chrome uygulama modu, yoksa tarayıcın), yalnızca
+senin bilgisayarında (`127.0.0.1`) çalışır ve pencereyi kapatınca kendiliğinden durur.
 **Hisse**, **Endeks taraması** veya **İzleme listesi** sekmesini seç, **Raporu oluştur**'a bas;
-istersen raporu HTML olarak kaydet. Kapatmak için siyah pencereyi kapat.
+istersen raporu HTML olarak kaydet. Arayüz ve rapor Türkçe veya İngilizce.
 
 ## Raporda neler var
+
+- **Temel analiz puanı kutusu:** kural tabanlı puanın sade özeti (Güçlü / Orta / Zayıf) ve dört
+  başlık: kârlılık, değerleme, sektöre göre, bilanço ve nakit. Veriyi özetler; al, sat veya tut demez.
 
 - **Fiyat ve değerleme:** F/K, PD/DD, FD/FAVÖK, özsermaye kârlılığı, net kâr marjı ve sektör medyanları
 - **Fiyat davranışı:** 1 yıllık getiri, 52 haftalık aralık, oynaklık, en büyük düşüş
