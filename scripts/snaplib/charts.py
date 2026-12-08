@@ -81,8 +81,12 @@ def bar_chart(labels, series, title):
     if not labels or not series:
         return ""
     allv = [x for _, v in series for x in v if x is not None] + [0]
-    ticks = nice_ticks(min(allv), max(allv))
-    lo, hi = ticks[0], ticks[-1]
+    vmin, vmax = min(allv), max(allv)
+    # A tiny negative value (e.g. one weak quarter) should not add a whole empty band below 0:
+    # keep 0 as the bottom tick and stretch the plot just enough to show the bar.
+    small_neg = vmin < 0 and -vmin < 0.08 * (vmax - vmin)
+    ticks = nice_ticks(0 if small_neg else vmin, vmax)
+    lo, hi = (vmin * 1.15 if small_neg else ticks[0]), ticks[-1]
     y = lambda v: PAD_T + (hi - v) * (H - PAD_T - PAD_B) / ((hi - lo) or 1)
     legend = "".join(
         f'<rect x="{W - PAD_R - 190 + i * 100}" y="7" width="10" height="10" rx="2" class="s{i + 1} fill"/>'

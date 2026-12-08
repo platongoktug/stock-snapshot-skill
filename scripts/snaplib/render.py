@@ -227,10 +227,16 @@ def compare(snaps, sort=None, title="Comparison"):
     ok = sort_snaps(snaps, sort)
     if len(ok) < 2:
         return ""
-    L = [_row(*[c for c, _, _ in COMPARE_COLS]), _row(*["---"] * len(COMPARE_COLS))]
-    for s in ok:
-        L.append(_row(*[fn(s) for _, fn, _ in COMPARE_COLS]))
+    cells = [[fn(s) for _, fn, _ in COMPARE_COLS] for s in ok]
+    keep = [i for i, (h, _, _) in enumerate(COMPARE_COLS)  # drop columns with no data at all
+            if h == "Ticker" or any(row[i] not in (None, "", "n/a") for row in cells)]
+    L = [_row(*[COMPARE_COLS[i][0] for i in keep]), _row(*["---"] * len(keep))]
+    for row in cells:
+        L.append(_row(*[row[i] for i in keep]))
     notes = []
+    if all(not s.get("financials") for s in ok):
+        notes.append("_Scores use screener data only (no statements fetched), so they include the "
+                     "larger prudence penalty and are not comparable with full snapshots._")
     if sort:
         notes.append(f"_Sorted by {SORT_KEYS[sort]}. Sorting is a view of the data, not a ranking of investments._")
     failed = [s.get("input") for s in snaps if s.get("error")]

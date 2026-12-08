@@ -481,10 +481,12 @@ class TestScreens(Base):
         import snapshot
         buf, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(err):
-            snapshot.main(["--index", "XU030", "--format", "md", "--sort", "pe", "--no-cache"])
+            snapshot.main(["--index", "XU030", "--only", "quote,history", "--format", "md", "--sort", "pe", "--no-cache"])
         out = buf.getvalue()
         self.assertIn("## XU030 (2 stocks)", out)
         self.assertIn("not a ranking of investments", out)
+        self.assertIn("Scores use screener data only", out)
+        self.assertNotIn("| D/E |", out)  # empty column dropped in screen mode
         tv_calls = [u for u in self.router.calls if "tradingview" in u]
         self.assertLessEqual(len(tv_calls), 3)  # 1 batch + 1 sector (memoised), not 2 per ticker
 
@@ -542,6 +544,8 @@ class TestCharts(Base):
         svg = charts.bar_chart(["a", "b"], [("Net income", [10, -5])], "t")
         self.assertEqual(svg.count('class="s1 fill"'), 2)
         self.assertEqual(charts.compact(1.5e12), "1.5T")
+        small = charts.bar_chart(["a", "b"], [("Net income", [500e9, -2e9])], "t")
+        self.assertNotIn(">-", small)  # no negative tick band for a tiny negative bar
 
 
 if __name__ == "__main__":
